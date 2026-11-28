@@ -1,0 +1,21 @@
+{
+	email {$ACME_EMAIL}
+	admin off
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000"
+	@internalHealth path /api/health/readiness
+	respond @internalHealth 404
+	request_body {
+		max_size 64KB
+	}
+	reverse_proxy wishlist:8080 {
+		# Discard client-supplied RFC Forwarded headers. Caddy supplies X-Forwarded-*.
+		header_up -Forwarded
+		header_up -X-Forwarded-Prefix
+	}
+	# Access logging is deliberately disabled: URLs can contain invitation tokens.
+	# Sanitized request logs are written by the Java application.
+}

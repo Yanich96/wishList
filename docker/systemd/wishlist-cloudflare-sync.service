@@ -1,0 +1,16 @@
+[Unit]
+Description=Synchronize wishlist Cloudflare URL and Telegram webhook
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=@PROJECT_DIR@
+ExecStart=/usr/bin/python3 @PROJECT_DIR@/scripts/sync_cloudflare.py
+TimeoutStartSec=240
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=@PROJECT_DIR@
+PrivateTmp=true

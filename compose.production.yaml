@@ -1,0 +1,134 @@
+# Standalone configuration. Do not merge with the local compose.yaml.
+name: wishlist-production
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: ${DATABASE_NAME:-wishlist}
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DATABASE_ADMIN_PASSWORD:?Set DATABASE_ADMIN_PASSWORD}
+      APP_DATABASE_USER: ${DATABASE_USER:-wishlist}
+      APP_DATABASE_PASSWORD: ${DATABASE_PASSWORD:?Set DATABASE_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/10-wishlist.sql:ro
+    networks:
+      - database
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$APP_DATABASE_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+    mem_limit: 768m
+    cpus: 1.0
+    pids_limit: 256
+    shm_size: 128m
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    stop_grace_period: 60s
+    logging: *logging
+
+  wishlist:
+    build: .
+    image: wishlist-service:${APP_VERSION:-local}
+    environment:
+      SPRING_PROFILES_ACTIVE: production
+      BIND_ADDRESS: 0.0.0.0
+      PORT: 8080
+      DATABASE_URL: jdbc:postgresql://postgres:5432/${DATABASE_NAME:-wishlist}
+      DATABASE_USER: ${DATABASE_USER:-wishlist}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?Set DATABASE_PASSWORD}
+      DATABASE_POOL_SIZE: 10
+      PUBLIC_BASE_URL: https://${DOMAIN:?Set DOMAIN}
+      TELEGRAM_ENABLED: "true"
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:?Set TELEGRAM_BOT_USERNAME}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?Set TELEGRAM_BOT_TOKEN}
+      TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:?Set TELEGRAM_WEBHOOK_SECRET}
+      OTP_SECRET: ${OTP_SECRET:?Set OTP_SECRET}
+      JAVA_TOOL_OPTIONS: >-
+        -Xms128m -Xmx768m
+        -XX:MaxDirectMemorySize=128m
+        -XX:+HeapDumpOnOutOfMemoryError
+        -XX:+ExitOnOutOfMemoryError
+    volumes:
+      - application-logs:/app/logs
+      - diagnostics:/app/diagnostics
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=128m,mode=1777
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - frontend
+      - database
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--max-time", "5", "http://127.0.0.1:8080/api/health/readiness"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 90s
+    mem_limit: 1536m
+    cpus: 1.5
+    pids_limit: 256
+    restart: unless-stopped
+    stop_grace_period: 45s
+    logging: *logging
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - frontend
+    depends_on:
+      wishlist:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 128
+    restart: unless-stopped
+    stop_grace_period: 15s
+    logging: *logging
+
+networks:
+  frontend:
+  database:
+    internal: true
+
+volumes:
+  postgres-data:
+  application-logs:
+  diagnostics:
+  caddy-data:
+  caddy-config:

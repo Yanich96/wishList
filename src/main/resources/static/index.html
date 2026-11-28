@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ru">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="theme-color" content="#f7f6ef" />
+        <title>Тёплые желания — ваши вишлисты</title>
+        <link rel="stylesheet" href="/assets/app.css" />
+        <script src="/assets/app.js" defer></script>
+    </head>
+    <body>
+        <header class="header">
+            <a class="brand" href="/" aria-label="Тёплые желания, на главную"
+                ><span class="brand-icon">✳</span> тёплые желания<span class="brand-dot">.</span></a
+            >
+            <nav id="navigation" aria-label="Основная навигация"></nav>
+        </header>
+        <main id="app" tabindex="-1"><p class="loading">Собираем ваши желания…</p></main>
+        <footer>
+            <span>Маленькие подсказки для больших радостей.</span
+            ><span>Создано, чтобы дарить с теплом ✳</span>
+        </footer>
+        <dialog id="modal">
+            <div class="dialog-heading">
+                <h2 id="modal-title"></h2>
+                <button class="icon-button" id="close-modal" aria-label="Закрыть">×</button>
+            </div>
+            <div id="modal-body"></div>
+        </dialog>
+        <div id="notice" role="status" aria-live="polite" hidden></div>
+    </body>
+</html>

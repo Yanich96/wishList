@@ -1,0 +1,6 @@
+# Optional: use only when the server's DNS-selected Telegram address is unreachable.
+# The HTTPS hostname and certificate verification remain api.telegram.org.
+services:
+  wishlist:
+    extra_hosts:
+      - "api.telegram.org:${TELEGRAM_API_IP:?Set a verified reachable Telegram API IP}"

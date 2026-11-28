@@ -1,0 +1,144 @@
+package ru.wishlist.persistence;
+
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** Owner-only, read-only commands in the verified private Telegram chat. */
+public final class TelegramWishlistBot {
+    private static final int LIST_PAGE_SIZE = 10;
+    private static final int ITEM_PAGE_SIZE = 8;
+    private static final Pattern LISTS = Pattern.compile("/lists_([1-9][0-9]{0,6})");
+    private static final Pattern WISH = Pattern.compile("/wish_([1-9][0-9]{0,6})(?:_([1-9][0-9]{0,6}))?");
+    private final Database database;
+    private final Clock clock;
+
+    public TelegramWishlistBot(Database database, Clock clock) {
+        this.database = database;
+        this.clock = clock;
+    }
+
+    public boolean onMessage(long updateId, long userId, long chatId, boolean privateChat, String text) {
+        if (!privateChat || userId <= 0 || userId != chatId || text == null || text.length() > 4096) {
+            return false;
+        }
+        return database.wishlists(() -> {
+            if (database.jdbc.queryForObject("SELECT COUNT(*) FROM ws_telegram_update WHERE update_id=?",
+                    Integer.class, updateId) > 0) return true;
+            database.jdbc.update("INSERT INTO ws_telegram_update(update_id) VALUES (?)", updateId);
+            if (!withinRateLimit(chatId)) return true;
+            var accounts = database.jdbc.query("SELECT id FROM ws_account WHERE telegram_id=?",
+                    (rs, number) -> rs.getString("id"), userId);
+            String reply = accounts.isEmpty()
+                    ? "Сначала войдите на сайт Wishlist через Telegram. После подтверждения кода здесь будут доступны ваши списки: /wishlists"
+                    : reply(accounts.getFirst(), text.strip().split("\\s+", 2)[0]);
+            TelegramOutbox.enqueue(database, clock, chatId, reply);
+            return true;
+        });
+    }
+
+    private String reply(String account, String command) {
+        // Telegram may append @bot_username to commands. Identity comes from numeric sender ID.
+        command = command.split("@", 2)[0];
+        if (command.equals("/wishlists") || command.equals("/wishlist")) return lists(account, 1);
+        Matcher pages = LISTS.matcher(command);
+        if (pages.matches()) return lists(account, Integer.parseInt(pages.group(1)));
+        Matcher wish = WISH.matcher(command);
+        if (wish.matches()) {
+            return contents(account, Integer.parseInt(wish.group(1)),
+                    wish.group(2) == null ? 1 : Integer.parseInt(wish.group(2)));
+        }
+        return "Тёплые желания\n\n/wishlists — ваши личные и совместные вишлисты.\n"
+                + "Нажмите команду /wish_… рядом со списком, чтобы посмотреть подарки.\n"
+                + "В каждом списке видны свободные и забронированные позиции.\n"
+                + "Создавайте и редактируйте желания на сайте.\n/help — эта подсказка.";
+    }
+
+    private String lists(String account, int page) {
+        long total = database.jdbc.queryForObject("SELECT COUNT(*) FROM ws_owner WHERE account_id=?",
+                Long.class, account);
+        long offset = (long) (page - 1) * LIST_PAGE_SIZE;
+        if (total == 0) return "У вас пока нет вишлистов. Создайте первый на сайте Wishlist.";
+        if (offset >= total) return "Такой страницы нет. Вернуться к спискам: /wishlists";
+        var rows = database.jdbc.query("""
+                SELECT l.id,l.title,l.expires_on,l.zone_id FROM ws_list l
+                JOIN ws_owner o ON o.list_id=l.id WHERE o.account_id=?
+                ORDER BY l.sequence_id LIMIT ? OFFSET ?
+                """, (rs, number) -> new OwnedList(rs.getString("id"), rs.getString("title"),
+                rs.getObject("expires_on", LocalDate.class), ZoneId.of(rs.getString("zone_id"))),
+                account, LIST_PAGE_SIZE, offset);
+        StringBuilder text = new StringBuilder("Ваши вишлисты · Страница " + page + "\n");
+        for (int index = 0; index < rows.size(); index++) {
+            OwnedList list = rows.get(index);
+            text.append("\n").append(offset + index + 1).append(". ").append(list.title());
+            if (archived(list)) text.append(" [архив]");
+            text.append("\n/wish_").append(offset + index + 1).append("\n");
+        }
+        if (page > 1) text.append("\n← /lists_").append(page - 1);
+        if (offset + LIST_PAGE_SIZE < total) text.append("\nДальше → /lists_").append(page + 1);
+        return text.toString();
+    }
+
+    private String contents(String account, int listNumber, int page) {
+        var lists = database.jdbc.query("""
+                SELECT l.id,l.title,l.expires_on,l.zone_id FROM ws_list l
+                JOIN ws_owner o ON o.list_id=l.id WHERE o.account_id=?
+                ORDER BY l.sequence_id LIMIT 1 OFFSET ?
+                """, (rs, number) -> new OwnedList(rs.getString("id"), rs.getString("title"),
+                rs.getObject("expires_on", LocalDate.class), ZoneId.of(rs.getString("zone_id"))),
+                account, listNumber - 1);
+        if (lists.isEmpty()) return "Список не найден среди ваших вишлистов. Обновите перечень: /wishlists";
+        OwnedList list = lists.getFirst();
+        long total = database.jdbc.queryForObject("SELECT COUNT(*) FROM ws_wish WHERE list_id=?", Long.class, list.id());
+        long booked = database.jdbc.queryForObject("SELECT COUNT(*) FROM ws_wish WHERE list_id=? AND guest_hash IS NOT NULL",
+                Long.class, list.id());
+        long offset = (long) (page - 1) * ITEM_PAGE_SIZE;
+        if (offset >= total && page > 1) return "Такой страницы нет. Открыть список: /wish_" + listNumber;
+        StringBuilder text = new StringBuilder(list.title());
+        if (archived(list)) text.append(" [архив]");
+        text.append("\nЗабронировано: ").append(booked).append(" из ").append(total)
+                .append(" · Свободно: ").append(total - booked).append("\nСтраница ").append(page).append("\n");
+        var items = database.jdbc.queryForList("""
+                SELECT description,guest_hash,price,marketplace FROM ws_wish
+                WHERE list_id=? ORDER BY sequence_id LIMIT ? OFFSET ?
+                """, list.id(), ITEM_PAGE_SIZE, offset);
+        if (items.isEmpty()) text.append("\nПока нет пожеланий. Добавьте их на сайте.");
+        for (var item : items) {
+            text.append("\n").append(item.get("guest_hash") == null ? "Свободно: " : "Забронировано: ")
+                    .append(TelegramOutbox.shorten((String) item.get("description"), 230));
+            if (item.get("price") != null) text.append(" · ").append(item.get("price")).append(" ₽");
+            if (item.get("marketplace") != null) text.append(" · ").append(item.get("marketplace"));
+            text.append("\n");
+        }
+        if (page > 1) text.append("\n← /wish_").append(listNumber).append("_").append(page - 1);
+        if (offset + ITEM_PAGE_SIZE < total) text.append("\nДальше → /wish_").append(listNumber).append("_").append(page + 1);
+        return text.append("\nВсе списки: /wishlists").toString();
+    }
+
+    private boolean archived(OwnedList list) {
+        return list.expires() != null && !clock.instant().isBefore(
+                list.expires().plusDays(1).atStartOfDay(list.zone()).toInstant());
+    }
+
+    private boolean withinRateLimit(long chatId) {
+        var rates = database.jdbc.queryForList("SELECT window_started,command_count FROM ws_telegram_command_rate WHERE chat_id=?", chatId);
+        if (rates.isEmpty()) {
+            database.jdbc.update("INSERT INTO ws_telegram_command_rate(chat_id,window_started,command_count) VALUES (?,?,1)",
+                    chatId, clock.millis());
+            return true;
+        }
+        var rate = rates.getFirst();
+        if (clock.millis() - ((Number) rate.get("window_started")).longValue() >= 60_000) {
+            database.jdbc.update("UPDATE ws_telegram_command_rate SET window_started=?,command_count=1 WHERE chat_id=?",
+                    clock.millis(), chatId);
+            return true;
+        }
+        if (((Number) rate.get("command_count")).intValue() >= 20) return false;
+        database.jdbc.update("UPDATE ws_telegram_command_rate SET command_count=command_count+1 WHERE chat_id=?", chatId);
+        return true;
+    }
+
+    private record OwnedList(String id, String title, LocalDate expires, ZoneId zone) {}
+}

@@ -1,0 +1,12 @@
+target
+.git
+.env
+.env*
+.cloudflare-*
+.local-tls
+.env-https-*
+data
+logs
+backups
+diagnostics
+*.jar

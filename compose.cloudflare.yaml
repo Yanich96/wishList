@@ -1,0 +1,46 @@
+# Use with compose.production.yaml, without compose.preview.yaml.
+# Requires Docker Compose 2.24.4+ for !reset. No domain/account is required.
+services:
+  wishlist:
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      SERVER_SERVLET_SESSION_COOKIE_SECURE: "true"
+
+  caddy:
+    ports: !reset []
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile.cloudflare", "--adapter", "caddyfile"]
+    volumes:
+      - ./docker/Caddyfile.cloudflare:/etc/caddy/Caddyfile.cloudflare:ro
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    command:
+      - tunnel
+      - --no-autoupdate
+      - --protocol
+      - http2
+      - --url
+      - http://caddy:8081
+    networks:
+      - frontend
+    depends_on:
+      caddy:
+        condition: service_started
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 128
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

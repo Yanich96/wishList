@@ -1,0 +1,11 @@
+[Unit]
+Description=Check wishlist Quick Tunnel URL every minute
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=60s
+AccuracySec=10s
+Unit=wishlist-cloudflare-sync.service
+
+[Install]
+WantedBy=timers.target
