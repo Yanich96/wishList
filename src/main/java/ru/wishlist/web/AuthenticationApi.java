@@ -140,6 +140,9 @@ public class AuthenticationApi {
                 || message.from() == null || message.chat() == null) {
             return Map.of("ok", true, "handled", false);
         }
+        if ("private".equals(message.chat().type()) && message.from().id() == message.chat().id()) {
+            auth.refreshTelegramUsername(secret, message.from().id(), message.chat().id(), message.from().username());
+        }
         if (!message.text().startsWith("/start ")) {
             boolean handled = bot.onMessage(update.update_id(), message.from().id(), message.chat().id(),
                     "private".equals(message.chat().type()), message.text());

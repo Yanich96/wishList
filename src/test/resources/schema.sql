@@ -8,7 +8,8 @@ CREATE TABLE IF NOT EXISTS ws_account (
     id VARCHAR(36) PRIMARY KEY,
     login VARCHAR(40) NOT NULL,
     login_key VARCHAR(40) NOT NULL UNIQUE,
-    telegram_id BIGINT NOT NULL UNIQUE
+    telegram_id BIGINT NOT NULL UNIQUE,
+    telegram_username VARCHAR(32) UNIQUE
 );
 CREATE TABLE IF NOT EXISTS ws_login_attempt (
     id VARCHAR(36) PRIMARY KEY,
@@ -96,7 +97,8 @@ CREATE TABLE IF NOT EXISTS ws_invitation (
     sender_id VARCHAR(36) NOT NULL,
     list_id VARCHAR(36) REFERENCES ws_list(id),
     expires_at BIGINT NOT NULL,
-    used BOOLEAN NOT NULL DEFAULT FALSE
+    used BOOLEAN NOT NULL DEFAULT FALSE,
+    add_as_friend BOOLEAN NOT NULL DEFAULT FALSE
 );
 CREATE TABLE IF NOT EXISTS ws_friend (
     account_id VARCHAR(36) NOT NULL,

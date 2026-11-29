@@ -15,6 +15,7 @@ public final class DomainException extends RuntimeException {
         SESSION_MISMATCH,
         TELEGRAM_IDENTITY_MISMATCH,
         LOGIN_TAKEN,
+        LOGIN_MISMATCH,
         ALREADY_USED,
         ARCHIVED,
         ALREADY_RESERVED,

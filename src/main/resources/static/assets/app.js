@@ -40,7 +40,9 @@ const errors = {
     RATE_LIMITED: 'Слишком много запросов. Подождите минуту и повторите.',
     TELEGRAM_NOT_CONFIGURED: 'Вход через Telegram пока не настроен на сервере.',
     DELIVERY_FAILED: 'Не удалось отправить сообщение в Telegram. Попробуйте позже.',
-    LOGIN_TAKEN: 'Этот логин уже занят. Выберите другой.',
+    LOGIN_TAKEN:
+        'Этот логин уже занят. Для входа в свой аккаунт укажите привязанный Telegram username. Если username изменился или привязка не восстановлена, отправьте боту /start и повторите вход.',
+    LOGIN_MISMATCH: 'Этот Telegram уже зарегистрирован с другим логином. Введите свой прежний логин.',
     SESSION_MISMATCH: 'Откройте код в том браузере, в котором начали вход.',
     NOT_LINKED: 'Сначала откройте Telegram по ссылке и нажмите Start / Запустить.',
     TELEGRAM_IDENTITY_MISMATCH:
@@ -256,13 +258,22 @@ function login() {
                     id="telegram"
                     name="telegramHint"
                     required
-                    pattern="@[A-Za-z0-9_]{3,32}"
+                    pattern="@?[A-Za-z0-9_]{3,32}"
                     maxlength="33"
                     placeholder="@username"
                     autocomplete="off"
+                    autocapitalize="none"
+                    spellcheck="false"
+                    aria-describedby="telegram-help"
                 />
-                <div class="actions"><button type="submit">Получить код в Telegram →</button></div>
+                <p id="telegram-help" class="help">
+                    Например, @username. Можно без @: username — это тот же аккаунт.
+                </p>
+                <div class="actions">
+                    <button type="submit">Получить код в Telegram →</button>
+                </div>
             </form>
+            <p id="login-error" role="alert" class="banner" hidden></p>
             <div id="code-step" hidden></div>
         </div>
     </section>`;
@@ -274,7 +285,9 @@ function renderCodeStep() {
     const step = document.querySelector('#code-step');
     step.hidden = false;
     step.innerHTML = /* HTML */ `<p>
-            Откройте бота, нажмите <strong>Start / Запустить</strong> и вернитесь сюда с кодом.
+            ${state.challenge.codeSent
+                ? 'Код отправлен в ваш Telegram. Введите его ниже.'
+                : 'При первом входе откройте бота, нажмите <strong>Start / Запустить</strong> и вернитесь сюда с кодом. При следующих входах код придёт сразу после заполнения формы.'}
         </p>
         <a class="button" href="${e(state.challenge.botStartUrl)}" target="_blank" rel="noopener noreferrer"
             >Открыть Telegram ↗</a
@@ -395,7 +408,11 @@ function renderWishes() {
             action('tab', e(label), `data-tab="${key}" aria-pressed="${state.tab === key}"`),
         )
         .join('');
-    let wishes = contents.textWishes.map((wish) => ({ ...wish, description: wish.text, group: 'text' }));
+    let wishes = contents.textWishes.map((wish) => ({
+        ...wish,
+        description: wish.text,
+        group: 'text',
+    }));
     for (const [group, products] of Object.entries(contents.marketplaceGroups)) {
         wishes.push(...products.map((wish) => ({ ...wish, description: wish.title, group })));
     }
@@ -509,12 +526,16 @@ async function invitation(kind, token) {
         );
         return;
     }
+    const details = kind === 'invite' ? await api('/owner-invitations/' + encodeURIComponent(token)) : null;
     app.innerHTML =
         hero(
             'Хорошее начинается<br><em>вместе.</em>',
             kind === 'friend'
                 ? 'Примите приглашение в друзья. Общие списки можно будет настроить отдельно.'
-                : 'Примите приглашение, чтобы просматривать и пополнять общий вишлист.',
+                : 'Примите приглашение, чтобы просматривать и пополнять общий вишлист.' +
+                      (details?.addAsFriend
+                          ? ' При принятии вы также добавите друг друга в друзья.'
+                          : ' Дружба не добавляется.'),
             false,
         ) + action('accept-invite', 'Принять приглашение', `data-kind="${kind}" data-token="${e(token)}"`);
 }
@@ -671,7 +692,7 @@ async function coownerForm() {
         'Вести список вместе',
         /* HTML */ `<p>
                 У вишлиста может быть два владельца. Второй сможет видеть и добавлять желания только в этом
-                списке. Приглашение владельца не добавляет человека в друзья.
+                списке. При создании приглашения можно выбрать, добавлять ли человека в друзья.
             </p>
             ${people.length
                 ? /* HTML */ `<form id="coowner-form">
@@ -686,7 +707,9 @@ async function coownerForm() {
                               )
                               .join('')}
                       </select>
-                      <div class="actions"><button type="submit">Добавить владельца</button></div>
+                      <div class="actions">
+                          <button type="submit">Добавить владельца</button>
+                      </div>
                   </form>`
                 : '<p class="muted">Пока нет друзей. Можно пригласить владельца по отдельной ссылке.</p>'}
             <div class="actions">
@@ -716,6 +739,8 @@ async function handleAction(button) {
         login();
     } else if (name === 'resend') {
         await api('/auth/challenges/' + state.challenge.id + '/resend', 'POST');
+        state.challenge.codeSent = true;
+        renderCodeStep();
         notify('Код отправлен в Telegram.');
     } else if (name === 'logout') {
         await api('/auth/logout', 'POST');
@@ -776,11 +801,24 @@ async function handleAction(button) {
         notify('Желание удалено.');
     } else if (name === 'coowner') await coownerForm();
     else if (name === 'invite-owner') {
-        const result = await api('/lists/' + state.list.key + '/owner-invitations', 'POST');
+        showModal(
+            'Добавить второго владельца в друзья?',
+            `<p>Дружба появится после принятия приглашения. Права владельца будут выданы в любом случае.</p>
+            <div class="actions">
+                ${action('create-owner-invite', 'Да, добавить в друзья', 'data-add-friend="true"')}
+                ${action('create-owner-invite', 'Нет, только владелец', 'data-add-friend="false"', 'secondary')}
+            </div>`,
+        );
+    } else if (name === 'create-owner-invite') {
+        const addAsFriend = button.dataset.addFriend === 'true';
+        const result = await api('/lists/' + state.list.key + '/owner-invitations', 'POST', { addAsFriend });
         shareLink(
             'Пригласить второго владельца',
             'invite/' + result.token,
-            'Приглашение даёт права второго владельца только этого вишлиста и не добавляет человека в друзья. Ссылка одноразовая, действует 24 часа. Для принятия понадобится вход через Telegram.',
+            (addAsFriend
+                ? 'При принятии приглашения вы также добавите друг друга в друзья. '
+                : 'Человек станет только владельцем списка, без добавления в друзья. ') +
+                'Ссылка одноразовая, действует 24 часа. Для принятия понадобится вход через Telegram.',
         );
     } else if (name === 'invite-friend') {
         const result = await api('/friends/invitations', 'POST');
@@ -814,7 +852,9 @@ async function handleAction(button) {
                     placeholder="Ваше имя"
                 />
                 <p class="help">Если вы уже бронировали в этом браузере, прежнее имя и брони сохранятся.</p>
-                <div class="actions"><button type="submit">Подтвердить бронь</button></div>
+                <div class="actions">
+                    <button type="submit">Подтвердить бронь</button>
+                </div>
             </form>`,
         );
     } else if (name === 'my-bookings') {
@@ -840,7 +880,9 @@ async function handleForm(form) {
         });
         renderCodeStep();
     } else if (form.id === 'verify-form') {
-        await api('/auth/challenges/' + state.challenge.id + '/verify', 'POST', { code: data.code.trim() });
+        await api('/auth/challenges/' + state.challenge.id + '/verify', 'POST', {
+            code: data.code.trim(),
+        });
         state.challenge = null;
         await refreshSession();
         if (location.hash.startsWith('#invite/') || location.hash.startsWith('#friend/')) await route();
@@ -871,7 +913,9 @@ async function handleForm(form) {
         notify('Желание добавлено.');
     } else if (form.id === 'expiration-form') {
         validateDateOrder(state.list.occasionDate, data.expiresOn);
-        await api('/lists/' + state.list.key + '/expiration', 'PATCH', { expiresOn: data.expiresOn || null });
+        await api('/lists/' + state.list.key + '/expiration', 'PATCH', {
+            expiresOn: data.expiresOn || null,
+        });
         await route();
     } else if (form.id === 'coowner-form') {
         await api('/lists/' + state.list.key + '/owners/' + data.friend, 'PUT');
@@ -881,7 +925,11 @@ async function handleForm(form) {
     else if (form.id === 'filter-form') {
         if (data.min && data.max && Number(data.min) > Number(data.max))
             throw new Error('Минимальная цена не может быть больше максимальной.');
-        state.filter = { min: data.min, max: data.max, includeUnpriced: data.includeUnpriced === 'on' };
+        state.filter = {
+            min: data.min,
+            max: data.max,
+            includeUnpriced: data.includeUnpriced === 'on',
+        };
         renderWishes();
     }
 }
@@ -890,9 +938,15 @@ async function handleForm(form) {
 async function runWithBusy(control, task) {
     if (control.disabled) return;
     control.disabled = true;
+    const loginError = document.querySelector('#login-error');
+    if (loginError) loginError.hidden = true;
     try {
         await task();
     } catch (error) {
+        if (loginError?.isConnected) {
+            loginError.textContent = error.message;
+            loginError.hidden = false;
+        }
         notify(error.message, true);
     } finally {
         control.disabled = false;

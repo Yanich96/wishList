@@ -273,6 +273,112 @@ class HttpApiTest {
     }
 
     @Test
+    void ownerInvitationMakesFriendshipOptionalAndRequiresAcceptance() throws Exception {
+        for (boolean addAsFriend : new boolean[]{false, true}) {
+            Client owner = registered();
+            Client invited = registered();
+            String list = createList(owner, null);
+            String token = owner.post("/api/lists/" + list + "/owner-invitations",
+                    Map.of("addAsFriend", addAsFriend)).data().path("token").asText();
+            String path = "/api/owner-invitations/" + token;
+            assertEquals(401, client().get(path).status());
+            Response preview = invited.get(path);
+            assertEquals(200, preview.status(), preview.text());
+            assertEquals(addAsFriend, preview.data().path("addAsFriend").asBoolean());
+            assertEquals(0, owner.get("/api/friends").data().size());
+            assertEquals(200, invited.post(path + "/accept", null).status());
+            assertEquals(200, invited.get("/api/lists/" + list).status());
+            assertEquals(addAsFriend ? 1 : 0, owner.get("/api/friends").data().size());
+            assertEquals(addAsFriend ? 1 : 0, invited.get("/api/friends").data().size());
+            assertEquals(409, invited.post(path + "/accept", null).status());
+            assertEquals(addAsFriend ? 1 : 0, owner.get("/api/friends").data().size());
+        }
+    }
+
+    @Test
+    void loginConflictsAreReportedBeforeCodeAndReturningUserNeedsNoBotStart() throws Exception {
+        Client owner = registered();
+        String login = owner.get("/api/session").data().path("user").path("login").asText();
+        Client browser = client();
+        Response conflict = browser.post("/api/auth/challenges",
+                Map.of("login", login, "telegramHint", "someone_else"));
+        assertEquals(409, conflict.status(), conflict.text());
+        assertEquals("LOGIN_TAKEN", conflict.data().path("code").asText());
+        Response mismatch = browser.post("/api/auth/challenges",
+                Map.of("login", "different_login", "telegramHint", login));
+        assertEquals("LOGIN_MISMATCH", mismatch.data().path("code").asText());
+        Response challenge = browser.post("/api/auth/challenges",
+                Map.of("login", login, "telegramHint", login.toUpperCase(java.util.Locale.ROOT)));
+        assertEquals(200, challenge.status(), challenge.text());
+        assertTrue(challenge.data().path("codeSent").asBoolean());
+        long telegramId = 8000000000L + Integer.parseInt(login.substring(4));
+        Response verified = browser.post("/api/auth/challenges/" + challenge.data().path("id").asText() + "/verify",
+                Map.of("code", telegram.codes.get(telegramId)));
+        assertEquals(200, verified.status(), verified.text());
+    }
+
+    @Test
+    void expiredOwnerInvitationNeverCreatesFriendship() throws Exception {
+        Client owner = registered();
+        Client invited = registered();
+        String list = createList(owner, null);
+        String token = owner.post("/api/lists/" + list + "/owner-invitations",
+                Map.of("addAsFriend", true)).data().path("token").asText();
+        clock.now.updateAndGet(now -> now.plus(Duration.ofHours(24)));
+        Response result = invited.post("/api/owner-invitations/" + token + "/accept", null);
+        assertEquals(410, result.status(), result.text());
+        assertEquals(0, owner.get("/api/friends").data().size());
+        assertEquals(0, invited.get("/api/friends").data().size());
+        assertEquals(403, invited.get("/api/lists/" + list).status());
+    }
+
+    @Test
+    void renamedTelegramHandleRequiresTrustedPrivateBotUpdateAndKeepsAccountIdentity() throws Exception {
+        Client owner = registered();
+        JsonNode user = owner.get("/api/session").data().path("user");
+        String login = user.path("login").asText();
+        int identity = Integer.parseInt(login.substring(4));
+        String renamed = "renamed" + identity;
+        Client browser = client();
+        Map<String, Object> start = update(identity, renamed, "");
+        assertEquals(403, webhook(start, "wrong_secret").status());
+        assertEquals(409, browser.post("/api/auth/challenges",
+                Map.of("login", login, "telegramHint", renamed)).status());
+        assertEquals(200, webhook(start, WEBHOOK).status());
+        Response challenge = browser.post("/api/auth/challenges",
+                Map.of("login", login, "telegramHint", renamed));
+        assertEquals(200, challenge.status(), challenge.text());
+        assertTrue(challenge.data().path("codeSent").asBoolean());
+        Response verified = browser.post("/api/auth/challenges/" + challenge.data().path("id").asText() + "/verify",
+                Map.of("code", telegram.codes.get(8000000000L + identity)));
+        assertEquals(200, verified.status(), verified.text());
+        assertEquals(user.path("id").asText(), browser.get("/api/session").data().path("user").path("id").asText());
+    }
+
+    @Test
+    void legacyAccountWithoutHandleRejectsOtherUsernameBeforeCreatingChallenge() throws Exception {
+        Client owner = registered();
+        JsonNode user = owner.get("/api/session").data().path("user");
+        String login = user.path("login").asText();
+        database.jdbc.update("UPDATE ws_account SET telegram_username=NULL WHERE id=?", user.path("id").asText());
+        int attempts = database.jdbc.queryForObject(
+                "SELECT COUNT(*) FROM ws_login_attempt WHERE login=?", Integer.class, login);
+        Response conflict = client().post("/api/auth/challenges",
+                Map.of("login", login, "telegramHint", "@another_person"));
+        assertEquals(409, conflict.status(), conflict.text());
+        assertEquals("LOGIN_TAKEN", conflict.data().path("code").asText());
+        assertEquals(attempts, database.jdbc.queryForObject(
+                "SELECT COUNT(*) FROM ws_login_attempt WHERE login=?", Integer.class, login));
+
+        int identity = Integer.parseInt(login.substring(4));
+        assertEquals(200, webhook(update(identity, login, ""), WEBHOOK).status());
+        Response restored = client().post("/api/auth/challenges",
+                Map.of("login", login, "telegramHint", login));
+        assertEquals(200, restored.status(), restored.text());
+        assertTrue(restored.data().path("codeSent").asBoolean());
+    }
+
+    @Test
     void expiredListsRemainWithOwnersButDisappearFromSharedProfile() throws Exception {
         Client owner = registered();
         String list = createList(owner, "2030-01-10");

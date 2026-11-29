@@ -50,16 +50,31 @@ public final class JdbcTelegramAuthentication implements TelegramAuthService {
                     || request.browserSessionId().length() > 100) {
                 throw new DomainException(VALIDATION);
             }
-            String hint = request.telegramHint();
-            if (hint == null || !(hint.matches("@[A-Za-z0-9_]{3,32}")
-                    || hint.matches("\\+[1-9][0-9]{7,14}"))) {
-                throw new DomainException(VALIDATION);
-            }
+            String hint = normalizeHint(request.telegramHint());
             int recent = jdbc.queryForObject("""
                     SELECT COUNT(*) FROM ws_login_attempt WHERE browser_id=? AND created_at>?
                     """, Integer.class, request.browserSessionId(), clock.millis() - 60000);
             if (recent >= 10) {
                 throw new DomainException(RATE_LIMITED);
+            }
+            var loginOwners = jdbc.query(
+                    "SELECT id, telegram_id FROM ws_account WHERE login_key=?",
+                    (rs, row) -> new Identity(UUID.fromString(rs.getString("id")), rs.getLong("telegram_id")),
+                    request.login().toLowerCase(Locale.ROOT));
+            var telegramAccounts = hint.startsWith("@") ? jdbc.query("""
+                    SELECT id, telegram_id FROM ws_account
+                    WHERE LOWER(TRIM(telegram_username)) IN (?, ?)
+                    """, (rs, row) -> new Identity(UUID.fromString(rs.getString("id")), rs.getLong("telegram_id")),
+                    hint.substring(1), hint) : java.util.List.<Identity>of();
+            if (!loginOwners.isEmpty()) {
+                // Only a confirmed pair may start a repeat login. A missing legacy
+                // handle must not turn an occupied login into a registration attempt.
+                if (telegramAccounts.size() != 1
+                        || !loginOwners.getFirst().id().equals(telegramAccounts.getFirst().id())) {
+                    throw new DomainException(LOGIN_TAKEN);
+                }
+            } else if (!telegramAccounts.isEmpty()) {
+                throw new DomainException(LOGIN_MISMATCH);
             }
             UUID id = UUID.randomUUID();
             String token = token();
@@ -69,8 +84,17 @@ public final class JdbcTelegramAuthentication implements TelegramAuthService {
                         id, login, telegram_hint, browser_id, start_token, expires_at, created_at
                     ) VALUES (?, ?, ?, ?, ?, ?, ?)
                     """, id(id), request.login(), hint, request.browserSessionId(), token, expires, clock.millis());
+            boolean codeSent = !telegramAccounts.isEmpty();
+            if (codeSent) {
+                long telegramId = telegramAccounts.getFirst().telegramId();
+                checkSendRate(telegramId);
+                String code = deliver(telegramId);
+                jdbc.update("UPDATE ws_login_attempt SET telegram_id=?, chat_id=? WHERE id=?",
+                        telegramId, telegramId, id(id));
+                activate(attempt(id, request.browserSessionId()), code);
+            }
             return new Challenge(id, URI.create("https://t.me/" + policy.botUsername() + "?start=" + token),
-                    java.time.Instant.ofEpochMilli(expires));
+                    java.time.Instant.ofEpochMilli(expires), codeSent);
         });
     }
 
@@ -96,7 +120,8 @@ public final class JdbcTelegramAuthentication implements TelegramAuthService {
                 throw new DomainException(NOT_FOUND);
             }
             Attempt attempt = rows.getFirst();
-            if (attempt.consumed() || attempt.telegramId() != null) {
+            if (attempt.consumed() || (attempt.telegramId() != null
+                    && attempt.telegramId() != start.telegramUserId())) {
                 throw new DomainException(ALREADY_USED);
             }
             checkExpiration(attempt);
@@ -104,12 +129,12 @@ public final class JdbcTelegramAuthentication implements TelegramAuthService {
                     || !attempt.hint().substring(1).equalsIgnoreCase(start.username()))) {
                 throw new DomainException(TELEGRAM_IDENTITY_MISMATCH);
             }
-            int recent = jdbc.queryForObject("""
-                    SELECT COUNT(*) FROM ws_login_attempt WHERE telegram_id=? AND sent_at>?
-                    """, Integer.class, start.telegramUserId(), clock.millis() - 60000);
-            if (recent >= 10) {
-                throw new DomainException(RATE_LIMITED);
+            checkLoginOwner(attempt.login(), start.telegramUserId());
+            rememberUsername(start.telegramUserId(), start.username());
+            if (attempt.telegramId() != null) {
+                return null; // Opening the optional bot link must not send a second code.
             }
+            checkSendRate(start.telegramUserId());
             String code = deliver(start.chatId());
             jdbc.update("UPDATE ws_login_attempt SET telegram_id=?, chat_id=? WHERE id=?",
                     start.telegramUserId(), start.chatId(), id(attempt.id()));
@@ -130,6 +155,7 @@ public final class JdbcTelegramAuthentication implements TelegramAuthService {
             if (clock.millis() < attempt.sentAt() + policy.resendDelay().toMillis()) {
                 throw new DomainException(RATE_LIMITED);
             }
+            checkSendRate(attempt.telegramId());
             activate(attempt, deliver(attempt.chatId()));
             return null;
         });
@@ -159,6 +185,9 @@ public final class JdbcTelegramAuthentication implements TelegramAuthService {
             Account account;
             if (!existing.isEmpty()) {
                 account = existing.getFirst();
+                if (!account.login().equalsIgnoreCase(attempt.login())) {
+                    throw new DomainException(LOGIN_MISMATCH);
+                }
             } else {
                 String loginKey = attempt.login().toLowerCase(Locale.ROOT);
                 if (jdbc.queryForObject("SELECT COUNT(*) FROM ws_account WHERE login_key=?",
@@ -168,6 +197,12 @@ public final class JdbcTelegramAuthentication implements TelegramAuthService {
                 account = new Account(UUID.randomUUID(), attempt.login(), attempt.telegramId());
                 jdbc.update("INSERT INTO ws_account(id, login, login_key, telegram_id) VALUES (?, ?, ?, ?)",
                         id(account.id()), account.login(), loginKey, account.telegramUserId());
+                if (attempt.hint().startsWith("@") && jdbc.queryForObject(
+                        "SELECT COUNT(*) FROM ws_account WHERE telegram_username=?",
+                        Integer.class, attempt.hint().substring(1)) == 0) {
+                    jdbc.update("UPDATE ws_account SET telegram_username=? WHERE id=?",
+                            attempt.hint().substring(1), id(account.id()));
+                }
             }
             jdbc.update("UPDATE ws_login_attempt SET consumed=TRUE, code_hash=NULL WHERE id=?", id(attempt.id()));
             return account;
@@ -184,6 +219,59 @@ public final class JdbcTelegramAuthentication implements TelegramAuthService {
             }
             return rows.getFirst();
         });
+    }
+
+    /** Called only for authenticated private Telegram webhook updates. */
+    public void refreshTelegramUsername(String secret, long telegramId, long chatId, String username) {
+        if (secret == null || !MessageDigest.isEqual(
+                policy.webhookSecret().getBytes(StandardCharsets.UTF_8), secret.getBytes(StandardCharsets.UTF_8)
+        ) || telegramId <= 0 || telegramId != chatId) {
+            throw new DomainException(FORBIDDEN);
+        }
+        database.auth(() -> {
+            rememberUsername(telegramId, username);
+            return null;
+        });
+    }
+
+    private void rememberUsername(long telegramId, String username) {
+        String normalized = username == null ? null : username.toLowerCase(Locale.ROOT);
+        if (normalized != null && !normalized.matches("[a-z0-9_]{3,32}")) {
+            throw new DomainException(VALIDATION);
+        }
+        if (normalized != null) {
+            jdbc.update("""
+                    UPDATE ws_account SET telegram_username=NULL
+                    WHERE LOWER(TRIM(telegram_username)) IN (?, ?) AND telegram_id<>?
+                    """, normalized, "@" + normalized, telegramId);
+        }
+        jdbc.update("UPDATE ws_account SET telegram_username=? WHERE telegram_id=?", normalized, telegramId);
+    }
+
+    private void checkLoginOwner(String login, long telegramId) {
+        var owners = jdbc.queryForList("SELECT telegram_id FROM ws_account WHERE login_key=?",
+                Long.class, login.toLowerCase(Locale.ROOT));
+        if (!owners.isEmpty() && owners.getFirst() != telegramId) {
+            throw new DomainException(LOGIN_TAKEN);
+        }
+    }
+
+    private void checkSendRate(long telegramId) {
+        int recent = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM ws_login_attempt WHERE telegram_id=? AND sent_at>?
+                """, Integer.class, telegramId, clock.millis() - 60000);
+        if (recent >= 10) {
+            throw new DomainException(RATE_LIMITED);
+        }
+    }
+
+    private String normalizeHint(String value) {
+        if (value == null) throw new DomainException(VALIDATION);
+        String hint = value.strip();
+        if (hint.matches("\\+[1-9][0-9]{7,14}")) return hint;
+        if (hint.startsWith("@")) hint = hint.substring(1);
+        if (!hint.matches("[A-Za-z0-9_]{3,32}")) throw new DomainException(VALIDATION);
+        return "@" + hint.toLowerCase(Locale.ROOT);
     }
 
     private Attempt attempt(UUID challengeId, String browserSessionId) {
@@ -252,6 +340,8 @@ public final class JdbcTelegramAuthentication implements TelegramAuthService {
                 rs.getObject("sent_at", Long.class), rs.getObject("code_expires_at", Long.class),
                 rs.getString("code_hash"), rs.getInt("failed_attempts"), rs.getBoolean("consumed"));
     }
+
+    private record Identity(UUID id, long telegramId) {}
 
     private record Attempt(
             UUID id, String login, String hint, String browserId, long expiresAt,

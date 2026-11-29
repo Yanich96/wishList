@@ -8,7 +8,11 @@ public interface TelegramAuthService {
     record LoginRequest(String login, String telegramHint, String browserSessionId) {}
 
     // Neither a code nor the bot's webhook secret may be returned to the browser.
-    record Challenge(UUID id, URI botStartUrl, Instant expiresAt) {}
+    record Challenge(UUID id, URI botStartUrl, Instant expiresAt, boolean codeSent) {
+        public Challenge(UUID id, URI botStartUrl, Instant expiresAt) {
+            this(id, botStartUrl, expiresAt, false);
+        }
+    }
 
     // The adapter obtains these values from a verified Telegram webhook, never browser input.
     record BotStart(

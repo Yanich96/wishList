@@ -1,5 +1,26 @@
 # HTTP service verification
 
+Login regression fixes (2026-11-29): Java 21 `mvn package` passed **196 tests**
+with zero failures, errors or skipped cases. New regression tests first failed
+on the previous code: an occupied login with a missing legacy handle created
+a challenge, and three legacy handle formats rejected an existing account.
+After the fix, tests cover the complete login/username pairing matrix, rejection
+before challenge creation, private bot refresh, and preserved account/list IDs.
+An isolated copy of the two saved local accounts also passed repeat-login and
+wrong-username checks with a fake sender; no Telegram messages were sent.
+JavaScript syntax and `git diff --check` passed. Local HTTPS preview was restarted
+using the same copied H2 database; production deployment was not changed.
+
+Login and optional owner friendship changes (2026-11-28): Java 21 `mvn package`
+passed **186 tests**, zero failures, errors or skipped cases. New coverage includes
+username normalization, immediate repeat-login delivery, optional bot-link
+idempotence, login conflicts, browser binding, delivery failures, per-account
+rate limits, trusted username refresh, both invitation friendship choices and
+expiry without side effects. V1 → V2 data backfill was exercised on H2 using the
+production SQL scripts, including duplicate/unconfirmed handles and old invitations.
+This run did not execute the new migration on a real PostgreSQL instance.
+`node --check` and `git diff --check` passed. Changes were not deployed to the VM.
+
 Production Compose preparation (2026-11-16): Java 21 `mvn package` passed
 178 tests with zero failures, errors or skipped cases. Readiness tests cover
 successful SQL access and sanitized HTTP 503 on connection failure; the HTTP suite

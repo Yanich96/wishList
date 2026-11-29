@@ -329,8 +329,10 @@ class TelegramAuthContractTest {
         link(first);
         Account registered = auth.verify(first.id(), BROWSER, telegram.lastCode());
 
-        Challenge second = auth.begin(new LoginRequest("alice", "@alice_new", BROWSER));
-        auth.onBotStart(WEBHOOK_SECRET, update(second, TELEGRAM_ID, "alice_new", true));
+        Challenge refresh = auth.begin(new LoginRequest("unused_login", "alice_new", BROWSER));
+        auth.onBotStart(WEBHOOK_SECRET, update(refresh, TELEGRAM_ID, "alice_new", true));
+        expect(LOGIN_MISMATCH, () -> auth.verify(refresh.id(), BROWSER, telegram.lastCode()));
+        Challenge second = auth.begin(new LoginRequest("alice", "alice_new", BROWSER));
         Account loggedIn = auth.verify(second.id(), BROWSER, telegram.lastCode());
 
         assertEquals(registered.id(), loggedIn.id());
@@ -344,12 +346,7 @@ class TelegramAuthContractTest {
         link(first);
         Account registered = auth.verify(first.id(), BROWSER, telegram.lastCode());
 
-        Challenge second = auth.begin(new LoginRequest("alice_second", "@alice", BROWSER));
-        link(second);
-        Account loggedIn = auth.verify(second.id(), BROWSER, telegram.lastCode());
-
-        assertEquals(registered.id(), loggedIn.id());
-        assertEquals("alice", loggedIn.login());
+        expect(LOGIN_MISMATCH, () -> auth.begin(new LoginRequest("alice_second", "@alice", BROWSER)));
     }
 
     @Test
@@ -375,10 +372,49 @@ class TelegramAuthContractTest {
         link(first);
         auth.verify(first.id(), BROWSER, telegram.lastCode());
 
-        Challenge second = auth.begin(new LoginRequest("alice", "@bob", "browser-b"));
-        auth.onBotStart(WEBHOOK_SECRET, update(second, 90002L, "bob", true));
+        expect(LOGIN_TAKEN, () -> auth.begin(new LoginRequest("alice", "@bob", "browser-b")));
+    }
 
-        expect(LOGIN_TAKEN, () -> auth.verify(second.id(), "browser-b", telegram.lastCode()));
+    @Test
+    void returningUserReceivesCodeWithoutOpeningBotAndOptionalStartDoesNotSendTwice() {
+        Challenge first = auth.begin(new LoginRequest("alice", "Alice", BROWSER));
+        assertFalse(first.codeSent());
+        link(first);
+        Account account = auth.verify(first.id(), BROWSER, telegram.lastCode());
+        int deliveries = telegram.deliveries.size();
+
+        Challenge next = auth.begin(new LoginRequest("alice", "@ALICE", "another-browser"));
+        assertTrue(next.codeSent());
+        assertEquals(deliveries + 1, telegram.deliveries.size());
+        link(next);
+        assertEquals(deliveries + 1, telegram.deliveries.size());
+        expect(SESSION_MISMATCH, () -> auth.verify(next.id(), BROWSER, telegram.lastCode()));
+        assertEquals(account.id(), auth.verify(next.id(), "another-browser", telegram.lastCode()).id());
+    }
+
+    @Test
+    void automaticDeliveryFailureIsVisibleAndCanBeRetriedFromForm() {
+        Challenge first = begin();
+        link(first);
+        auth.verify(first.id(), BROWSER, telegram.lastCode());
+        telegram.unavailable = true;
+        expect(DELIVERY_FAILED, () -> auth.begin(new LoginRequest("alice", "alice", BROWSER)));
+        telegram.unavailable = false;
+        Challenge next = auth.begin(new LoginRequest("alice", "alice", BROWSER));
+        assertTrue(next.codeSent());
+        assertEquals(TELEGRAM_ID, auth.verify(next.id(), BROWSER, telegram.lastCode()).telegramUserId());
+    }
+
+    @Test
+    void automaticCodesAreRateLimitedAcrossBrowsersForSameTelegramAccount() {
+        Challenge first = begin();
+        link(first);
+        auth.verify(first.id(), BROWSER, telegram.lastCode());
+        for (int browser = 0; browser < 9; browser++) {
+            assertTrue(auth.begin(new LoginRequest("alice", "alice", "browser-" + browser)).codeSent());
+        }
+        expect(RATE_LIMITED, () -> auth.begin(new LoginRequest("alice", "alice", "one-more-browser")));
+        assertEquals(10, telegram.deliveries.size());
     }
 
     @ParameterizedTest

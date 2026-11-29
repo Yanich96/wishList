@@ -101,8 +101,21 @@ public class WishlistApi {
     }
 
     @PostMapping("/lists/{id}/owner-invitations")
-    public Invitation ownerInvitation(@PathVariable UUID id, Authentication authentication) {
-        return lists.inviteOwner(actor(authentication), id);
+    public Invitation ownerInvitation(
+            @PathVariable UUID id,
+            @RequestBody(required = false) OwnerInvitationOptions options,
+            Authentication authentication
+    ) {
+        return lists.inviteOwner(actor(authentication), id, options != null && options.addAsFriend());
+    }
+
+    public record OwnerInvitationOptions(boolean addAsFriend) {}
+
+    @GetMapping("/owner-invitations/{token}")
+    public JdbcWishlists.OwnerInvitationDetails ownerInvitationDetails(
+            @PathVariable String token, Authentication authentication
+    ) {
+        return lists.ownerInvitationDetails(actor(authentication), token);
     }
 
     @PostMapping("/owner-invitations/{token}/accept")

@@ -192,10 +192,26 @@ public final class JdbcWishlists implements WishlistService {
 
     @Override
     public Invitation inviteOwner(UUID actor, UUID listId) {
+        return inviteOwner(actor, listId, false);
+    }
+
+    public Invitation inviteOwner(UUID actor, UUID listId, boolean addAsFriend) {
         return tx(() -> {
             editable(ownedList(actor, listId));
             capacity(listId);
-            return invitation("OWNER", actor, listId);
+            Invitation result = invitation("OWNER", actor, listId);
+            jdbc.update("UPDATE ws_invitation SET add_as_friend=? WHERE token=?", addAsFriend, result.token());
+            return result;
+        });
+    }
+
+    public record OwnerInvitationDetails(String listTitle, boolean addAsFriend) {}
+
+    public OwnerInvitationDetails ownerInvitationDetails(UUID actor, String token) {
+        return tx(() -> {
+            authenticated(actor);
+            Invite invitation = invite(token, "OWNER");
+            return new OwnerInvitationDetails(list(invitation.listId()).title(), invitation.addAsFriend());
         });
     }
 
@@ -212,6 +228,9 @@ public final class JdbcWishlists implements WishlistService {
             capacity(list.id());
             rejectOwnReservations(actor, list.id());
             jdbc.update("INSERT INTO ws_owner(list_id, account_id) VALUES (?, ?)", id(list.id()), id(actor));
+            if (invite.addAsFriend()) {
+                addFriendship(actor, invite.sender());
+            }
             consume(invitationToken);
             return null;
         });
@@ -233,10 +252,7 @@ public final class JdbcWishlists implements WishlistService {
             if (actor.equals(invite.sender())) {
                 throw new DomainException(SELF_INVITATION);
             }
-            if (!areFriends(actor, invite.sender())) {
-                jdbc.update("INSERT INTO ws_friend(account_id, friend_id) VALUES (?, ?)", id(actor), id(invite.sender()));
-                jdbc.update("INSERT INTO ws_friend(account_id, friend_id) VALUES (?, ?)", id(invite.sender()), id(actor));
-            }
+            addFriendship(actor, invite.sender());
             consume(invitationToken);
             return null;
         });
@@ -525,6 +541,13 @@ public final class JdbcWishlists implements WishlistService {
         return token;
     }
 
+    private void addFriendship(UUID actor, UUID friend) {
+        if (!areFriends(actor, friend)) {
+            jdbc.update("INSERT INTO ws_friend(account_id, friend_id) VALUES (?, ?)", id(actor), id(friend));
+            jdbc.update("INSERT INTO ws_friend(account_id, friend_id) VALUES (?, ?)", id(friend), id(actor));
+        }
+    }
+
     private Invitation invitation(String kind, UUID sender, UUID listId) {
         String token = token();
         jdbc.update("""
@@ -538,7 +561,8 @@ public final class JdbcWishlists implements WishlistService {
         var rows = jdbc.query("SELECT * FROM ws_invitation WHERE token=? AND kind=?", (rs, number) -> {
             String list = rs.getString("list_id");
             return new Invite(UUID.fromString(rs.getString("sender_id")),
-                    list == null ? null : UUID.fromString(list), rs.getLong("expires_at"), rs.getBoolean("used"));
+                    list == null ? null : UUID.fromString(list), rs.getLong("expires_at"), rs.getBoolean("used"),
+                    rs.getBoolean("add_as_friend"));
         }, token, kind);
         if (rows.isEmpty()) {
             throw new DomainException(NOT_FOUND);
@@ -605,5 +629,5 @@ public final class JdbcWishlists implements WishlistService {
 
     private record Guest(UUID account) {}
 
-    private record Invite(UUID sender, UUID listId, long expiresAt, boolean used) {}
+    private record Invite(UUID sender, UUID listId, long expiresAt, boolean used, boolean addAsFriend) {}
 }
