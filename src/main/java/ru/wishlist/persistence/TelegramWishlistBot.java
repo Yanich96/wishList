@@ -6,7 +6,7 @@ import java.time.ZoneId;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Owner-only, read-only commands in the verified private Telegram chat. */
+/** Owner commands and a persistent wish editor in the verified private Telegram chat. */
 public final class TelegramWishlistBot {
     private static final int LIST_PAGE_SIZE = 10;
     private static final int ITEM_PAGE_SIZE = 8;
@@ -31,10 +31,13 @@ public final class TelegramWishlistBot {
             if (!withinRateLimit(chatId)) return true;
             var accounts = database.jdbc.query("SELECT id FROM ws_account WHERE telegram_id=?",
                     (rs, number) -> rs.getString("id"), userId);
+            if (!accounts.isEmpty() && new TelegramWishEditor(database, clock).handle(accounts.getFirst(), chatId, text.strip())) {
+                return true;
+            }
             String reply = accounts.isEmpty()
                     ? "Сначала войдите на сайт Wishlist через Telegram. После подтверждения кода здесь будут доступны ваши списки: /wishlists"
                     : reply(accounts.getFirst(), text.strip().split("\\s+", 2)[0]);
-            TelegramOutbox.enqueue(database, clock, chatId, reply);
+            TelegramOutbox.enqueue(database, clock, chatId, reply, TelegramWishEditor.HOME);
             return true;
         });
     }
@@ -53,7 +56,8 @@ public final class TelegramWishlistBot {
         return "Тёплые желания\n\n/wishlists — ваши личные и совместные вишлисты.\n"
                 + "Нажмите команду /wish_… рядом со списком, чтобы посмотреть подарки.\n"
                 + "В каждом списке видны свободные и забронированные позиции.\n"
-                + "Создавайте и редактируйте желания на сайте.\n/help — эта подсказка.";
+                + "Нажмите «Мои вишлисты», выберите список и «Добавить желание», чтобы заполнить его прямо здесь.\n"
+                + "/cancel — отменить добавление.\n/help — эта подсказка.";
     }
 
     private String lists(String account, int page) {

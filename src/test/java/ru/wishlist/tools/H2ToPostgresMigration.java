@@ -15,7 +15,7 @@ import ru.wishlist.persistence.Database;
 public final class H2ToPostgresMigration {
     private static final List<String> TABLES = List.of(
             "ws_account", "ws_login_attempt", "ws_telegram_update", "ws_telegram_outbox",
-            "ws_telegram_command_rate", "ws_setting", "ws_list", "ws_owner", "ws_guest", "ws_wish",
+            "ws_telegram_command_rate", "ws_telegram_dialog", "ws_telegram_choice", "ws_setting", "ws_list", "ws_owner", "ws_guest", "ws_wish",
             "ws_profile", "ws_invitation", "ws_friend", "spring_session", "spring_session_attributes");
 
     private H2ToPostgresMigration() {}

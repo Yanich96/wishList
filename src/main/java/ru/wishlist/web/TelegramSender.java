@@ -6,6 +6,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Map;
+import java.util.List;
+import java.util.LinkedHashMap;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -32,16 +34,32 @@ public final class TelegramSender implements MessageSender, TelegramMessenger {
 
     @Override
     public void sendCode(long chatId, String code) {
-        sendText(chatId, "Код входа в Wishlist: " + code + ". Действует 5 минут. Никому не сообщайте код.");
+        sendKeyboard(chatId, "Код входа в Wishlist: " + code + ". Действует 5 минут. Никому не сообщайте код.",
+                List.of(List.of("Мои вишлисты")));
     }
 
     @Override
     public void sendText(long chatId, String text) {
-        String body = json.writeValueAsString(Map.of(
+        send(chatId, text, null);
+    }
+
+    @Override
+    public void sendKeyboard(long chatId, String text, List<List<String>> keyboard) {
+        send(chatId, text, keyboard);
+    }
+
+    private void send(long chatId, String text, List<List<String>> keyboard) {
+        var payload = new LinkedHashMap<String, Object>(Map.of(
                 "chat_id", chatId,
                 "text", text,
                 "link_preview_options", Map.of("is_disabled", true)
         ));
+        if (keyboard != null) {
+            payload.put("reply_markup", Map.of(
+                    "keyboard", keyboard.stream().map(row -> row.stream().map(label -> Map.of("text", label)).toList()).toList(),
+                    "resize_keyboard", true, "is_persistent", true));
+        }
+        String body = json.writeValueAsString(payload);
         HttpRequest request = HttpRequest.newBuilder(endpoint)
                 .timeout(Duration.ofSeconds(8))
                 .header("Content-Type", "application/json")
