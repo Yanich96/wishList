@@ -1,5 +1,20 @@
 # HTTP service verification
 
+Telegram wish editor (2026-12-13): Java 21 `mvn package` passed **210 tests**,
+zero failures, errors or skipped cases. Coverage includes the reply keyboard
+sendMessage payload, menu/list selection and paging, text/product creation with
+optional price/link, invalid input, explicit confirmation, cancellation, duplicate
+updates and repeated saves, persisted/expired drafts, coowners, archived lists,
+lost ownership, private-chat checks, persisted keyboards and transactional rollback
+if the reply cannot be queued. A signed-webhook HTTP journey creates a product
+and reads it through the existing owner web API; unsigned and duplicate updates
+are also exercised. V2-to-V3 SQL upgrade is tested on H2 and preserves old queued
+notifications. The built JAR contains the editor and Flyway V3 migration.
+Tests use H2 and local HTTP stubs, with no real Telegram messages. V3 has not yet
+been applied to real PostgreSQL or deployed to the production server. Changes are
+in `codex/telegram-wish-editor`.
+
+
 Login regression fixes (2026-11-29): Java 21 `mvn package` passed **196 tests**
 with zero failures, errors or skipped cases. New regression tests first failed
 on the previous code: an occupied login with a missing legacy handle created

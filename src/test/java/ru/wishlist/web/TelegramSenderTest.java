@@ -35,6 +35,11 @@ class TelegramSenderTest {
             var message = new JsonMapper().readTree(body.get());
             assertEquals("Свободно: <b>Книга</b>", message.path("text").asText());
             assertTrue(message.path("link_preview_options").path("is_disabled").asBoolean());
+            sender.sendKeyboard(8000000001L, "Выберите список", java.util.List.of(java.util.List.of("Мои вишлисты")));
+            var keyboard = new JsonMapper().readTree(body.get());
+            assertEquals("Мои вишлисты", keyboard.path("reply_markup").path("keyboard").get(0).get(0).path("text").asText());
+            assertTrue(keyboard.path("reply_markup").path("resize_keyboard").asBoolean());
+            assertFalse(keyboard.has("parse_mode"));
         } finally {
             server.stop(0);
         }

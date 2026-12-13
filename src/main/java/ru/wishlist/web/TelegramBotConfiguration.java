@@ -25,7 +25,7 @@ public class TelegramBotConfiguration {
     @Bean
     TelegramMessenger telegramMessenger(@Value("${wishlist.telegram.enabled}") boolean enabled,
                                         @Value("${wishlist.telegram.bot-token}") String token) {
-        if (enabled) return new TelegramSender(token)::sendText;
+        if (enabled) return new TelegramSender(token);
         return (chat, text) -> { throw new IllegalStateException("Telegram has not been configured"); };
     }
 

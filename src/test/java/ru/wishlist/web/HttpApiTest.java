@@ -425,6 +425,35 @@ class HttpApiTest {
         return response.data().path("id").asText();
     }
 
+    @Test
+    void telegramButtonsCreateWishThroughAuthenticatedWebhookAndItAppearsInWebApi() throws Exception {
+        Client owner = registered();
+        String list = createList(owner, null);
+        String login = owner.get("/api/session").data().path("user").path("login").asText();
+        int identity = Integer.parseInt(login.substring(4));
+        long telegramId = 8000000000L + identity;
+        for (String text : new String[]{"Мои вишлисты", "choose", "Добавить желание",
+                "Книга из Telegram", "https://ozon.ru/product/book", "1234,50", "Сохранить желание"}) {
+            if (text.equals("choose")) {
+                text = database.jdbc.queryForObject("SELECT label FROM ws_telegram_choice WHERE chat_id=? AND list_id=?",
+                        String.class, telegramId, list);
+            }
+            var update = Map.<String, Object>of("update_id", 1_000_000 + IDENTITIES.incrementAndGet(),
+                    "message", Map.of("text", text, "from", Map.of("id", telegramId, "username", login),
+                            "chat", Map.of("id", telegramId, "type", "private")));
+            assertEquals(403, webhook(update, "wrong-secret").status());
+            Response handled = webhook(update, WEBHOOK);
+            assertEquals(200, handled.status(), handled.text());
+            assertTrue(handled.data().path("handled").asBoolean());
+            assertEquals(200, webhook(update, WEBHOOK).status());
+        }
+        Response contents = owner.get("/api/lists/" + list + "/items");
+        var products = contents.data().path("marketplaceGroups").path("OZON");
+        assertEquals(1, products.size(), contents.text());
+        assertEquals("Книга из Telegram", products.get(0).path("title").asText());
+        assertEquals(1234.50, products.get(0).path("price").asDouble());
+    }
+
     private Client registered() throws Exception {
         Client client = client();
         register(client);
