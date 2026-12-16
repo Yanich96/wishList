@@ -1,5 +1,21 @@
 # HTTP service verification
 
+Telegram list creation and coowner invitations (2026-12-16, `1.2.0-SNAPSHOT`):
+Java 21 `mvn package` passed **245 tests**, zero failures, errors or skipped cases.
+New coverage includes website-equivalent fields, optional dates/infinite lifetime,
+strict calendar parsing, expiration after occasion, timezone/midnight checks,
+explicit confirmation, immediate wish creation, persistent/cancelled/expired drafts,
+duplicate saves, optional friendship, explicit acceptance/rejection, registration
+before accepting, stale/forged/self invitations, existing guest reservations,
+lost ownership, archived lists, simultaneous acceptance with two-owner capacity,
+and rollback if list creation or acceptance cannot queue its reply. A signed HTTP
+webhook journey creates a list, exposes it through the website API, accepts a
+coowner, and adds that coowner's wish. OTP-token namespace collisions are covered.
+V4-to-V5 migration on H2 retains accounts, reservations, subscriptions and pending
+registrations. The executable JAR contains version 1.2.0-SNAPSHOT and Flyway V5.
+No real Telegram messages, Git commit/push, server upgrade or webhook changes
+were performed. V5 has not been verified on real PostgreSQL yet.
+
 Telegram registration and shared-list booking (2026-12-16, `1.1.0-SNAPSHOT`):
 Java 21 `mvn package` passed **227 tests**, zero failures, errors or skipped cases.
 The JavaScript syntax check and `git diff --check` also passed. New scenarios

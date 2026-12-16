@@ -494,6 +494,68 @@ class HttpApiTest {
         assertEquals(0, client().get("/api/public/lists/" + token + "/items").data().path("textWishes").size());
     }
 
+    @Test
+    void botCreatesListAndCoownerAcceptsInvitationThroughWebhookThenAddsWish() throws Exception {
+        Client owner = registered();
+        String login = owner.get("/api/session").data().path("user").path("login").asText();
+        long ownerChat = 8000000000L + Integer.parseInt(login.substring(4));
+        for (String text : new String[]{"Новый список желаний", "Создано в боте", "2030-12-25", "2030-12-26", "Asia/Novosibirsk", "Создать вишлист"}) {
+            botMessage(ownerChat, login, text);
+        }
+        var list = owner.get("/api/lists").data().path("items").get(0);
+        String id = list.path("id").asText();
+        assertEquals("Создано в боте", list.path("title").asText());
+        assertEquals("2030-12-25", list.path("occasionDate").asText());
+        assertEquals("2030-12-26", list.path("expiresOn").asText());
+        assertEquals("Asia/Novosibirsk", list.path("zone").asText());
+        botMessage(ownerChat, login, "Добавить владельца");
+        botMessage(ownerChat, login, "Нет, только совладелец");
+        String token = database.jdbc.queryForObject("SELECT token FROM ws_invitation WHERE list_id=?", String.class, id);
+        Client recipient = registered();
+        String otherLogin = recipient.get("/api/session").data().path("user").path("login").asText();
+        long recipientChat = 8000000000L + Integer.parseInt(otherLogin.substring(4));
+        botMessage(recipientChat, otherLogin, "/start ow_" + token);
+        assertEquals(403, recipient.get("/api/lists/" + id).status());
+        var callback = Map.<String, Object>of("update_id", 3_000_000 + IDENTITIES.incrementAndGet(),
+                "callback_query", Map.of("id", "owner-callback-" + IDENTITIES.incrementAndGet(),
+                        "from", Map.of("id", recipientChat, "username", otherLogin),
+                        "message", Map.of("chat", Map.of("id", recipientChat, "type", "private")), "data", "owner:" + token));
+        assertEquals(403, webhook(callback, "wrong-secret").status());
+        assertTrue(webhook(callback, WEBHOOK).data().path("handled").asBoolean());
+        assertEquals(200, webhook(callback, WEBHOOK).status());
+        assertEquals(2, recipient.get("/api/lists/" + id).data().path("owners").size());
+        for (String text : new String[]{"Добавить желание", "Подарок от совладельца", "Без ссылки", "Без цены", "Сохранить желание"}) {
+            botMessage(recipientChat, otherLogin, text);
+        }
+        assertEquals("Подарок от совладельца", owner.get("/api/lists/" + id + "/items").data().path("textWishes").get(0).path("text").asText());
+    }
+
+    @Test
+    void otpTokensWithReservedLookingPrefixesStillReachAuthentication() throws Exception {
+        for (String prefix : new String[]{"wl_", "ow_"}) {
+            Client browser = client();
+            int identity = IDENTITIES.incrementAndGet();
+            String login = "user" + identity;
+            var challenge = browser.post("/api/auth/challenges", Map.of("login", login, "telegramHint", "@" + login));
+            assertEquals(200, challenge.status(), challenge.text());
+            String token = prefix + "a".repeat(40);
+            database.jdbc.update("UPDATE ws_login_attempt SET start_token=? WHERE id=?", token, challenge.data().path("id").asText());
+            assertTrue(webhook(update(identity, login, token), WEBHOOK).data().path("handled").asBoolean());
+            assertEquals(200, browser.post("/api/auth/challenges/" + challenge.data().path("id").asText() + "/verify",
+                    Map.of("code", telegram.codes.get(8000000000L + identity))).status());
+        }
+    }
+
+    private void botMessage(long chat, String username, String text) throws Exception {
+        var update = Map.<String, Object>of("update_id", 3_000_000 + IDENTITIES.incrementAndGet(), "message", Map.of(
+                "text", text, "from", Map.of("id", chat, "username", username), "chat", Map.of("id", chat, "type", "private")));
+        assertEquals(403, webhook(update, "wrong-secret").status());
+        var response = webhook(update, WEBHOOK);
+        assertEquals(200, response.status(), response.text());
+        assertTrue(response.data().path("handled").asBoolean());
+        assertEquals(200, webhook(update, WEBHOOK).status());
+    }
+
     private Client registered() throws Exception {
         Client client = client();
         register(client);

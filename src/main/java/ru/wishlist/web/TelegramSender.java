@@ -35,7 +35,7 @@ public final class TelegramSender implements MessageSender, TelegramMessenger {
     @Override
     public void sendCode(long chatId, String code) {
         sendKeyboard(chatId, "Код входа в Wishlist: " + code + ". Действует 5 минут. Никому не сообщайте код.",
-                List.of(List.of("Мои вишлисты"), List.of("Списки пожеланий друзей")));
+                List.of(List.of("Мои вишлисты"), List.of("Новый список желаний"), List.of("Списки пожеланий друзей")));
     }
 
     @Override
