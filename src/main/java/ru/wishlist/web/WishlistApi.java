@@ -16,6 +16,7 @@ import ru.wishlist.contract.DomainException;
 import ru.wishlist.contract.WishlistService.*;
 import ru.wishlist.persistence.JdbcTelegramAuthentication;
 import ru.wishlist.persistence.JdbcWishlists;
+import ru.wishlist.persistence.TelegramWishlistBot;
 
 import static ru.wishlist.web.AuthenticationApi.actor;
 import static ru.wishlist.web.AuthenticationApi.actorOrNull;
@@ -26,11 +27,13 @@ public class WishlistApi {
     private final JdbcWishlists lists;
     private final JdbcTelegramAuthentication auth;
     private final GuestCookies guests;
+    private final TelegramWishlistBot bot;
 
-    public WishlistApi(JdbcWishlists lists, JdbcTelegramAuthentication auth, GuestCookies guests) {
+    public WishlistApi(JdbcWishlists lists, JdbcTelegramAuthentication auth, GuestCookies guests, TelegramWishlistBot bot) {
         this.lists = lists;
         this.auth = auth;
         this.guests = guests;
+        this.bot = bot;
     }
 
     @PostMapping("/lists")
@@ -69,6 +72,11 @@ public class WishlistApi {
     public Map<String, String> profileShare(Authentication authentication) {
         String token = lists.shareProfile(actor(authentication));
         return Map.of("token", token, "path", "/api/public/profiles/" + token);
+    }
+
+    @PostMapping("/lists/{id}/telegram-share")
+    public Map<String, String> telegramShare(@PathVariable UUID id, Authentication authentication) {
+        return Map.of("url", bot.shareLink(actor(authentication), id));
     }
 
     @PostMapping("/lists/{id}/items")

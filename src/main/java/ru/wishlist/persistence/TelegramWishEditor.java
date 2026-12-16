@@ -14,12 +14,13 @@ import ru.wishlist.contract.DomainException;
 /** Persistent private-chat dialog. Called inside the bot's deduplicated transaction. */
 final class TelegramWishEditor {
     static final String MENU = "Мои вишлисты";
-    static final List<List<String>> HOME = List.of(List.of(MENU));
+    static final List<List<String>> HOME = List.of(List.of(MENU), List.of(TelegramCommunity.FRIENDS));
     private static final String ADD = "Добавить желание";
     private static final String VIEW = "Список желаний";
     private static final String CANCEL = "Отмена";
     private static final String SAVE = "Сохранить желание";
-    private static final List<List<String>> ACTIONS = List.of(List.of(VIEW, ADD), List.of(MENU));
+    private static final List<List<String>> ACTIONS = List.of(List.of(VIEW, ADD), List.of(TelegramCommunity.SHARE),
+            List.of(MENU), List.of(TelegramCommunity.FRIENDS));
     private static final List<List<String>> CONFIRM = List.of(List.of(SAVE), List.of("Изменить описание", CANCEL), List.of(MENU));
     private static final int PAGE_SIZE = 8;
     private final Database database;
@@ -193,6 +194,7 @@ final class TelegramWishEditor {
         if (rows.size() > PAGE_SIZE) pages.add("Ещё списки →");
         if (!pages.isEmpty()) buttons.add(pages);
         buttons.add(List.of(MENU));
+        buttons.add(List.of(TelegramCommunity.FRIENDS));
         say(chat, rows.isEmpty() ? "У вас пока нет вишлистов. Создайте первый на сайте." : "Мои вишлисты · Страница " + page + "\nВыберите список:", buttons);
     }
 
@@ -219,8 +221,12 @@ final class TelegramWishEditor {
         if (page > 1) pages.add("← Предыдущие желания");
         if (rows.size() > PAGE_SIZE) pages.add("Ещё желания →");
         if (!pages.isEmpty()) buttons.add(pages);
-        if (!archived(list)) buttons.add(List.of(ADD));
+        if (!archived(list)) {
+            buttons.add(List.of(ADD));
+            buttons.add(List.of(TelegramCommunity.SHARE));
+        }
         buttons.add(List.of(MENU));
+        buttons.add(List.of(TelegramCommunity.FRIENDS));
         put(chat, "SELECTED", list.id(), page);
         say(chat, text.toString(), buttons);
     }

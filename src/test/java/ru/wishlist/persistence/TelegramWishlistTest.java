@@ -130,7 +130,7 @@ class TelegramWishlistTest {
         assertFalse(bot.onMessage(++updateId, 1001, -99, false, "/wishlists"));
         delivery.drain();
         assertEquals(1, messages.size());
-        assertTrue(last().contains("войдите на сайт"));
+        assertTrue(last().contains("имя пользователя в настройках Telegram"));
         assertFalse(last().contains("Секретный список"));
     }
 

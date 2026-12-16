@@ -42,12 +42,43 @@ public final class TelegramOutbox {
         return text.substring(0, end) + "…";
     }
 
+    static void inline(Database database, Clock clock, long chat, String text,
+                       List<List<TelegramMessenger.Button>> keyboard) {
+        database.jdbc.update("""
+                INSERT INTO ws_telegram_outbox(id,chat_id,message_text,available_at,inline_keyboard)
+                VALUES (?,?,?,?,?)
+                """, UUID.randomUUID().toString(), chat, shorten(text, 3900), clock.millis(),
+                new JsonMapper().writeValueAsString(keyboard));
+    }
+
+    static void callback(Database database, Clock clock, long chat, String callbackId) {
+        database.jdbc.update("""
+                INSERT INTO ws_telegram_outbox(id,chat_id,message_text,available_at,callback_query_id)
+                VALUES (?,?,'',?,?)
+                """, UUID.randomUUID().toString(), chat, clock.millis(), callbackId);
+    }
+
     public void drain() {
         for (int count = 0; count < 20; count++) {
             Delivery item = claim();
             if (item == null) return;
             try {
-                if (item.keyboard() == null) {
+                if (item.callbackId() != null) {
+                    messenger.answerCallback(item.callbackId(), item.text());
+                } else if (item.inlineKeyboard() != null) {
+                    var rows = new JsonMapper().readTree(item.inlineKeyboard());
+                    var keyboard = new java.util.ArrayList<List<TelegramMessenger.Button>>();
+                    for (var row : rows) {
+                        var buttons = new java.util.ArrayList<TelegramMessenger.Button>();
+                        for (var button : row) {
+                            buttons.add(new TelegramMessenger.Button(button.path("text").asText(),
+                                    button.path("url").isTextual() ? button.path("url").asText() : null,
+                                    button.path("callbackData").isTextual() ? button.path("callbackData").asText() : null));
+                        }
+                        keyboard.add(buttons);
+                    }
+                    messenger.sendInlineKeyboard(item.chat(), item.text(), keyboard);
+                } else if (item.keyboard() == null) {
                     messenger.sendText(item.chat(), item.text());
                 } else {
                     var rows = new JsonMapper().readTree(item.keyboard());
@@ -81,10 +112,12 @@ public final class TelegramOutbox {
     private Delivery claim() {
         return database.wishlists(() -> {
             var rows = database.jdbc.query("""
-                    SELECT id,chat_id,message_text,attempts,reply_keyboard FROM ws_telegram_outbox
-                    WHERE available_at<=? ORDER BY sequence_id LIMIT 1
+                    SELECT id,chat_id,message_text,attempts,reply_keyboard,inline_keyboard,callback_query_id
+                    FROM ws_telegram_outbox WHERE available_at<=?
+                    ORDER BY CASE WHEN callback_query_id IS NOT NULL THEN 0 ELSE 1 END, sequence_id LIMIT 1
                     """, (rs, number) -> new Delivery(rs.getString("id"), rs.getLong("chat_id"),
-                    rs.getString("message_text"), rs.getInt("attempts") + 1, rs.getString("reply_keyboard")), clock.millis());
+                    rs.getString("message_text"), rs.getInt("attempts") + 1, rs.getString("reply_keyboard"),
+                    rs.getString("inline_keyboard"), rs.getString("callback_query_id")), clock.millis());
             if (rows.isEmpty()) return null;
             Delivery item = rows.getFirst();
             // Lease lets another worker recover after a crashed process.
@@ -94,5 +127,6 @@ public final class TelegramOutbox {
         });
     }
 
-    private record Delivery(String id, long chat, String text, int attempts, String keyboard) {}
+    private record Delivery(String id, long chat, String text, int attempts, String keyboard,
+                            String inlineKeyboard, String callbackId) {}
 }

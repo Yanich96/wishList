@@ -10,15 +10,19 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class PublicSiteApi {
     private final String baseUrl;
+    private final String botUrl;
 
-    public PublicSiteApi(@Value("${wishlist.public-base-url:}") String configuredBaseUrl) {
+    public PublicSiteApi(@Value("${wishlist.public-base-url:}") String configuredBaseUrl,
+                         @Value("${wishlist.telegram.bot-username}") String botUsername,
+                         @Value("${wishlist.telegram.enabled}") boolean enabled) {
         baseUrl = publicOrigin(configuredBaseUrl);
+        botUrl = enabled ? "https://t.me/" + botUsername : "";
     }
 
     @GetMapping("/api/public/site")
     public Map<String, String> site() {
-        // Only the public origin is exposed. Bot credentials and local TLS paths stay private.
-        return Map.of("baseUrl", baseUrl);
+        // Only public addresses are exposed. Bot credentials and local TLS paths stay private.
+        return Map.of("baseUrl", baseUrl, "telegramBotUrl", botUrl);
     }
 
     private static String publicOrigin(String value) {

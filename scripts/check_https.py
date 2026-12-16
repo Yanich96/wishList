@@ -19,7 +19,7 @@ import setup_https
 
 def main():
     root = Path(__file__).resolve().parent.parent
-    jar = next((file for file in [root / "target/wishlist-service-1.0.0-SNAPSHOT.jar",
+    jar = next((file for file in [root / "target/wishlist-service.jar",
                                  root / "wishlist-service.jar"] if file.exists()), None)
     if jar is None:
         raise RuntimeError("Build the JAR with mvn package first.")

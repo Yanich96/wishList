@@ -40,6 +40,55 @@ class TelegramSenderTest {
             assertEquals("Мои вишлисты", keyboard.path("reply_markup").path("keyboard").get(0).get(0).path("text").asText());
             assertTrue(keyboard.path("reply_markup").path("resize_keyboard").asBoolean());
             assertFalse(keyboard.has("parse_mode"));
+            sender.sendInlineKeyboard(8000000001L, "Книга", java.util.List.of(
+                    java.util.List.of(ru.wishlist.contract.TelegramMessenger.Button.action("Забронировать", "book:gift-id")),
+                    java.util.List.of(ru.wishlist.contract.TelegramMessenger.Button.link("Отправить другу", "https://t.me/share/url?url=test"))));
+            var inline = new JsonMapper().readTree(body.get());
+            assertEquals("book:gift-id", inline.path("reply_markup").path("inline_keyboard").get(0).get(0).path("callback_data").asText());
+            assertEquals("https://t.me/share/url?url=test", inline.path("reply_markup").path("inline_keyboard").get(1).get(0).path("url").asText());
+            assertFalse(inline.path("reply_markup").has("keyboard"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void callbackAcknowledgementUsesAnswerCallbackQueryEndpoint() throws Exception {
+        AtomicReference<String> body = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/bot-test/answerCallbackQuery", exchange -> {
+            body.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] reply = "{\"ok\":true}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, reply.length);
+            exchange.getResponseBody().write(reply);
+            exchange.close();
+        });
+        server.start();
+        try {
+            new TelegramSender(URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/bot-test/sendMessage"))
+                    .answerCallback("callback-123", "");
+            var json = new JsonMapper().readTree(body.get());
+            assertEquals("callback-123", json.path("callback_query_id").asText());
+            assertFalse(json.has("chat_id"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void expiredCallbackAcknowledgementIsTerminalButMessageFailuresStillRetry() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            byte[] reply = "{\"ok\":false,\"description\":\"Bad Request: query is too old and response timeout expired or query ID is invalid\"}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(400, reply.length);
+            exchange.getResponseBody().write(reply);
+            exchange.close();
+        });
+        server.start();
+        try {
+            var sender = new TelegramSender(URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/sendMessage"));
+            assertDoesNotThrow(() -> sender.answerCallback("old-query", ""));
+            assertThrows(IllegalStateException.class, () -> sender.sendText(1001, "Сообщение"));
         } finally {
             server.stop(0);
         }

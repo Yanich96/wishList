@@ -136,6 +136,7 @@ async function refreshSession() {
     const [session, site] = await Promise.all([api('/session'), api('/public/site')]);
     state.session = session;
     state.publicBaseUrl = site.baseUrl;
+    state.telegramBotUrl = site.telegramBotUrl;
     const user = state.session.user;
     document.querySelector('#navigation').innerHTML = user
         ? /* HTML */ `<a href="#home">Мои вишлисты</a><a href="#friends">Друзья</a
@@ -240,6 +241,7 @@ function login() {
         <div class="card">
             <h2>Добро пожаловать</h2>
             <p class="muted">Без пароля. Код придёт в личный чат с ботом.</p>
+            ${state.telegramBotUrl ? `<p><a class="button secondary" href="${e(state.telegramBotUrl)}" target="_blank" rel="noopener noreferrer">Зарегистрироваться в Telegram</a></p><p class="help">Бот предложит придумать логин. Затем с этим логином и вашим @username можно войти здесь.</p>` : ''}
             <form id="login-form">
                 <label for="login">Логин в Wishlist</label
                 ><input
@@ -363,7 +365,7 @@ async function listPage(owner, id, version) {
     state.filter = { min: '', max: '', includeUnpriced: true };
     const archived = list.state === 'ARCHIVED';
     app.innerHTML =
-        /* HTML */ `<a class="breadcrumb" href="#home">← ${owner ? 'Все мои вишлисты' : 'Создать свой вишлист'}</a><section><div class="eyebrow">${owner ? 'Мой вишлист' : 'Вишлист для близких'}</div><h1>${e(list.title)}</h1><p class="subtitle">${list.occasionDate ? date(list.occasionDate) + ' · ' : ''}${list.expiresOn ? 'Доступен до ' + date(list.expiresOn) : 'Без срока действия'}${owner ? ' · Владельцев: ' + list.owners.length + ' из 2' : ''}</p><div class="actions">${owner && !archived ? action('add-wish', '+ Добавить желание') + action('share-list', 'Поделиться', '', 'secondary') + action('expiration', 'Срок действия', '', 'secondary') + (list.owners.length < 2 ? action('coowner', 'Второй владелец', '', 'secondary') : '') : ''}${!owner ? action('my-bookings', 'Мои брони (' + bookings.length + '/3)', '', 'secondary') + action('refresh-list', 'Обновить', '', 'text-button') : ''}</div></section>` +
+        /* HTML */ `<a class="breadcrumb" href="#home">← ${owner ? 'Все мои вишлисты' : 'Создать свой вишлист'}</a><section><div class="eyebrow">${owner ? 'Мой вишлист' : 'Вишлист для близких'}</div><h1>${e(list.title)}</h1><p class="subtitle">${list.occasionDate ? date(list.occasionDate) + ' · ' : ''}${list.expiresOn ? 'Доступен до ' + date(list.expiresOn) : 'Без срока действия'}${owner ? ' · Владельцев: ' + list.owners.length + ' из 2' : ''}</p><div class="actions">${owner && !archived ? action('add-wish', '+ Добавить желание') + action('share-list', 'Поделиться', '', 'secondary') + (state.telegramBotUrl ? action('share-telegram', 'Отправить в Telegram', '', 'secondary') : '') + action('expiration', 'Срок действия', '', 'secondary') + (list.owners.length < 2 ? action('coowner', 'Второй владелец', '', 'secondary') : '') : ''}${!owner ? action('my-bookings', 'Мои брони (' + bookings.length + '/3)', '', 'secondary') + action('refresh-list', 'Обновить', '', 'text-button') : ''}</div></section>` +
         (archived
             ? '<p class="banner">Этот список в архиве. Ваши желания сохранены и доступны владельцам для просмотра.</p>'
             : '') +
@@ -751,6 +753,15 @@ async function handleAction(button) {
     } else if (name === 'share-list') {
         const result = await api('/lists/' + state.list.key + '/share', 'POST');
         shareLink('Поделиться вишлистом', 'list/' + result.token);
+    } else if (name === 'share-telegram') {
+        const result = await api('/lists/' + state.list.key + '/telegram-share', 'POST');
+        const chooser = 'https://t.me/share/url?url=' + encodeURIComponent(result.url);
+        showModal('Вишлист в Telegram',
+            `<p>Отправьте ссылку другу. Он откроет список в боте и сможет забронировать подарок.</p>
+             <label for="share-url">Ссылка на список в боте</label>
+             <input id="share-url" value="${e(result.url)}" readonly />
+             <div class="actions"><a class="button" href="${e(chooser)}" target="_blank" rel="noopener noreferrer">Отправить другу</a>
+             ${action('copy-link', 'Скопировать ссылку', '', 'secondary')}</div>`);
     } else if (name === 'share-profile') {
         const result = await api('/profile/share', 'POST');
         shareLink(
