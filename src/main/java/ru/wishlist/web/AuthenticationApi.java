@@ -157,7 +157,10 @@ public class AuthenticationApi {
         if ("private".equals(message.chat().type()) && message.from().id() == message.chat().id()) {
             auth.refreshTelegramUsername(secret, message.from().id(), message.chat().id(), message.from().username());
         }
-        if (!message.text().startsWith("/start ") || message.text().startsWith("/start wl_")) {
+        // Namespaced links have a three-character prefix plus a 43-character token.
+        // A plain 43-character OTP token can coincidentally start with "ow_" or "wl_".
+        boolean listLink = message.text().matches("/start (?:wl_|ow_)[A-Za-z0-9_-]{43}");
+        if (!message.text().startsWith("/start ") || listLink) {
             boolean handled = bot.onMessage(update.update_id(), message.from().id(), message.chat().id(),
                     "private".equals(message.chat().type()), message.from().username(), message.text());
             return Map.of("ok", true, "handled", handled);

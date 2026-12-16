@@ -116,6 +116,7 @@ final class TelegramCommunity {
         }
         if (text.equals("/cancel") || text.equals("Отмена")) {
             database.jdbc.update("DELETE FROM ws_telegram_registration WHERE chat_id=?", chat);
+            database.jdbc.update("DELETE FROM ws_telegram_owner_offer WHERE chat_id=?", chat);
             home(chat, "Регистрация отменена. Чтобы начать снова, отправьте /start.");
             return;
         }
@@ -148,6 +149,7 @@ final class TelegramCommunity {
         database.jdbc.update("DELETE FROM ws_telegram_registration WHERE chat_id=?", chat);
         home(chat, "Готово! Ваш логин: " + text + ". Telegram: @" + normalized
                 + ".\nНа сайте укажите эту пару и подтвердите вход кодом из бота.");
+        new TelegramListManager(database, clock, botUsername).afterRegistration(chat);
         if (previous.token() != null) {
             // Expired links should not roll back an otherwise successful registration.
             var active = database.jdbc.queryForList("SELECT id FROM ws_list WHERE share_token=?", String.class, previous.token());

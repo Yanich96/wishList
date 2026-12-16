@@ -178,6 +178,21 @@ webhook. Callback-query не используется.
 `{"code":"INTERNAL_ERROR","requestId":"..."}`. Этот ID можно найти в журнале сервиса.
 Диагностические маршруты с чтением логов наружу не открываются.
 Подробнее: LOGGING.md и POSTGRES.md.
+# Telegram list creation and coowners (1.2.0)
+
+The private-chat bot adds a persistent `Новый список желаний` dialog for title,
+optional occasion, optional expiration, timezone and explicit confirmation. It uses
+the existing `JdbcWishlists.create` rules and automatically selects the new list
+for wish creation. Drafts are stored for 30 minutes; cancellation saves nothing.
+
+`Добавить владельца` in a selected owned list asks whether to also add the recipient
+as a friend, then issues the existing single-use owner invitation as a bot link:
+`https://t.me/<bot>?start=ow_<token>`. Opening does not grant ownership. A registered
+recipient explicitly confirms an inline button; a new recipient can register first
+and then inspect and accept. The two-owner limit and existing reservation conflicts
+are checked again on acceptance. These links use the existing signed webhook,
+`message` and `callback_query`; there is no new HTTP endpoint.
+
 # Telegram registration and sharing (1.1.0)
 
 `POST /api/lists/{id}/telegram-share` requires owner authentication and CSRF.

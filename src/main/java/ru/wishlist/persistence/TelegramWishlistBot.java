@@ -19,6 +19,7 @@ public final class TelegramWishlistBot {
     private final Database database;
     private final Clock clock;
     private final TelegramCommunity community;
+    private final TelegramListManager listManager;
 
     public TelegramWishlistBot(Database database, Clock clock) {
         this(database, clock, "wishlist_tests_bot");
@@ -28,6 +29,7 @@ public final class TelegramWishlistBot {
         this.database = database;
         this.clock = clock;
         this.community = new TelegramCommunity(database, clock, botUsername);
+        this.listManager = new TelegramListManager(database, clock, botUsername);
     }
 
     public boolean onMessage(long updateId, long userId, long chatId, boolean privateChat, String text) {
@@ -42,6 +44,7 @@ public final class TelegramWishlistBot {
             var accounts = database.jdbc.query("SELECT id FROM ws_account WHERE telegram_id=?",
                     (rs, number) -> rs.getString("id"), userId);
             String account = accounts.isEmpty() ? null : accounts.getFirst();
+            if (listManager.message(account, chatId, text.strip())) return true;
             if (community.message(account, chatId, username, text.strip())) return true;
             if (!accounts.isEmpty() && new TelegramWishEditor(database, clock).handle(accounts.getFirst(), chatId, text.strip())) {
                 return true;
@@ -61,7 +64,8 @@ public final class TelegramWishlistBot {
         }
         return update(updateId, chatId, callbackId, () -> {
             var accounts = database.jdbc.queryForList("SELECT id FROM ws_account WHERE telegram_id=?", String.class, userId);
-            community.callback(accounts.isEmpty() ? null : accounts.getFirst(), chatId, data);
+            String account = accounts.isEmpty() ? null : accounts.getFirst();
+            if (!listManager.callback(account, chatId, data)) community.callback(account, chatId, data);
             return true;
         });
     }
@@ -89,7 +93,11 @@ public final class TelegramWishlistBot {
                     case RESERVATION_LIMIT -> "Можно забронировать до 3 подарков на один вишлист. Сначала отмените одну из своих броней.";
                     case ALREADY_RESERVED -> "Этот подарок уже забронировал другой человек. Обновите список и выберите другой.";
                     case OWN_LIST -> "Нельзя бронировать подарки из собственного вишлиста.";
-                    case EXPIRED -> "Срок доступа к этому списку закончился. Бронирование недоступно.";
+                    case EXPIRED, ARCHIVED -> "Срок доступа к списку или срок действия приглашения закончился. Откройте актуальную ссылку.";
+                    case OWNER_LIMIT -> "У списка уже два владельца. Добавить третьего нельзя.";
+                    case SELF_INVITATION -> "Вы уже владелец этого списка. Не нужно принимать своё приглашение.";
+                    case ALREADY_USED -> "Это приглашение уже использовано. Попросите владельца создать новое.";
+                    case RESERVED_ITEM -> "У вас есть бронь в этом списке. Отмените её перед принятием приглашения владельца.";
                     case FORBIDDEN, NOT_FOUND -> "Список или подарок недоступен. Откройте ссылку, которую отправил владелец.";
                     default -> "Кнопка устарела или команда не распознана. Откройте список заново.";
                 };
