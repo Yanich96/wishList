@@ -135,6 +135,20 @@ public class AuthenticationApi {
         )) {
             throw new DomainException(DomainException.Code.FORBIDDEN);
         }
+        TelegramCallback callback = update.callback_query();
+        if (callback != null) {
+            TelegramMessage origin = callback.message();
+            if (callback.from() == null || origin == null || origin.chat() == null) {
+                return Map.of("ok", true, "handled", false);
+            }
+            boolean privateChat = "private".equals(origin.chat().type());
+            if (privateChat && callback.from().id() == origin.chat().id()) {
+                auth.refreshTelegramUsername(secret, callback.from().id(), origin.chat().id(), callback.from().username());
+            }
+            boolean handled = bot.onCallback(update.update_id(), callback.from().id(), origin.chat().id(), privateChat,
+                    callback.id(), callback.data());
+            return Map.of("ok", true, "handled", handled);
+        }
         TelegramMessage message = update.message();
         if (message == null || message.text() == null
                 || message.from() == null || message.chat() == null) {
@@ -143,9 +157,9 @@ public class AuthenticationApi {
         if ("private".equals(message.chat().type()) && message.from().id() == message.chat().id()) {
             auth.refreshTelegramUsername(secret, message.from().id(), message.chat().id(), message.from().username());
         }
-        if (!message.text().startsWith("/start ")) {
+        if (!message.text().startsWith("/start ") || message.text().startsWith("/start wl_")) {
             boolean handled = bot.onMessage(update.update_id(), message.from().id(), message.chat().id(),
-                    "private".equals(message.chat().type()), message.text());
+                    "private".equals(message.chat().type()), message.from().username(), message.text());
             return Map.of("ok", true, "handled", handled);
         }
         try {
@@ -189,7 +203,10 @@ public class AuthenticationApi {
 
     // Telegram has additional fields which are unrelated to this integration.
     @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
-    public record TelegramUpdate(long update_id, TelegramMessage message) {}
+    public record TelegramUpdate(long update_id, TelegramMessage message, TelegramCallback callback_query) {}
+
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
+    public record TelegramCallback(String id, TelegramFrom from, TelegramMessage message, String data) {}
 
     @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
     public record TelegramMessage(String text, TelegramFrom from, TelegramChat chat) {}

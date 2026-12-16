@@ -15,7 +15,7 @@ def main():
     except ValueError as error:
         sys.exit(str(error))
     candidates = [
-        root / "target" / "wishlist-service-1.0.0-SNAPSHOT.jar",
+        root / "target" / "wishlist-service.jar",
         root / "wishlist-service.jar",
     ]
     jar = next((path for path in candidates if path.is_file()), None)

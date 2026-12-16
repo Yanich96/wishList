@@ -18,8 +18,9 @@ import ru.wishlist.persistence.TelegramWishlistBot;
 @EnableScheduling
 public class TelegramBotConfiguration {
     @Bean
-    TelegramWishlistBot wishlistBot(Database database, Clock clock) {
-        return new TelegramWishlistBot(database, clock);
+    TelegramWishlistBot wishlistBot(Database database, Clock clock,
+                                   @Value("${wishlist.telegram.bot-username}") String botUsername) {
+        return new TelegramWishlistBot(database, clock, botUsername);
     }
 
     @Bean

@@ -178,3 +178,24 @@ webhook. Callback-query не используется.
 `{"code":"INTERNAL_ERROR","requestId":"..."}`. Этот ID можно найти в журнале сервиса.
 Диагностические маршруты с чтением логов наружу не открываются.
 Подробнее: LOGGING.md и POSTGRES.md.
+# Telegram registration and sharing (1.1.0)
+
+`POST /api/lists/{id}/telegram-share` requires owner authentication and CSRF.
+It returns `{"url":"https://t.me/<bot>?start=wl_<share-token>"}`. The token gives
+read/reservation access to one active list; it never grants ownership or friendship.
+
+`GET /api/public/site` additionally returns `telegramBotUrl` (empty when Telegram
+is disabled). It exposes only public addresses, not bot credentials.
+
+The signed Telegram webhook now also handles `callback_query`. Only private-chat
+updates with matching numeric sender and chat IDs can register or act. `/start`
+prompts a new Telegram user for a free login; `/start wl_<token>` remembers a
+received list, preserving the invite during registration for 30 minutes. Telegram
+usernames come from the signed update, never from a manually entered identity.
+
+Inline callbacks reference a list or gift ID. Every action checks the recipient's
+persisted subscription, the current share token, list expiry, gift availability
+and ownership. Reservations use a persistent hashed guest identity per account
+and the same SQL reservation/notification path as the website; the limit is three
+Telegram reservations per list. Repeated delivery of an update is idempotent.
+Configure Telegram `allowed_updates` to include `message` and `callback_query`.

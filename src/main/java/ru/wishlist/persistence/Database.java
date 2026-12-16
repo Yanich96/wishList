@@ -53,6 +53,15 @@ public final class Database {
         });
     }
 
+    /** Bot registration and wishlist actions share one atomic, consistently ordered transaction. */
+    public <T> T bot(Supplier<T> action) {
+        return transactions.execute(status -> {
+            lock("auth");
+            lock("wishlists");
+            return action.get();
+        });
+    }
+
     public <T> T auth(Supplier<T> action) {
         // Failed OTP counters must commit even when verification returns a domain error.
         Outcome<T> result = transactions.execute(status -> {

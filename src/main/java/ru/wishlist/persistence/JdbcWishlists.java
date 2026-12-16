@@ -337,52 +337,97 @@ public final class JdbcWishlists implements WishlistService {
     @Override
     public void reserve(String guestToken, String shareToken, UUID itemId) {
         tx(() -> {
-            Guest guest = guest(guestToken);
-            ListRow list = sharedList(shareToken);
-            if (guest.account() != null && isOwner(guest.account(), list.id())) {
-                throw new DomainException(OWN_LIST);
-            }
-            Item item = item(list.id(), itemId);
-            String hash = tokenHash(guestToken);
-            if (hash.equals(item.guestHash())) {
-                return null;
-            }
-            if (item.guestHash() != null) {
-                throw new DomainException(ALREADY_RESERVED);
-            }
-            if (reservationCount(hash, list.id()) >= 3) {
-                throw new DomainException(RESERVATION_LIMIT);
-            }
-            jdbc.update("UPDATE ws_wish SET guest_hash=? WHERE id=?", hash, id(itemId));
-            var recipients = jdbc.query("""
-                    SELECT a.telegram_id FROM ws_owner o JOIN ws_account a ON a.id=o.account_id
-                    WHERE o.list_id=?
-                    """, (rs, number) -> rs.getLong("telegram_id"), id(list.id()));
-            String notification = "В вишлисте «" + list.title() + "» забронировали подарок:\n"
-                    + TelegramOutbox.shorten(item.description(), 500)
-                    + "\n\nСтатусы всех подарков: /wishlists";
-            for (long recipient : recipients) {
-                TelegramOutbox.enqueue(database, clock, recipient, notification);
-            }
+            reserveItem(guest(guestToken), tokenHash(guestToken), sharedList(shareToken), itemId);
             return null;
         });
+    }
+
+    /** Telegram uses a persistent hashed guest identity; no bearer token is stored or sent in buttons. */
+    public void reserveFromTelegram(UUID account, String shareToken, UUID itemId) {
+        tx(() -> {
+            reserveItem(new Guest(account), telegramGuestHash(account), sharedList(shareToken), itemId);
+            return null;
+        });
+    }
+
+    public void cancelFromTelegram(UUID account, String shareToken, UUID itemId) {
+        tx(() -> {
+            cancelItem(telegramGuestHash(account), sharedList(shareToken), itemId);
+            return null;
+        });
+    }
+
+    public List<ReservedWish> telegramReservations(UUID account, String shareToken) {
+        return tx(() -> {
+            String hash = telegramGuestHash(account);
+            ListRow list = sharedList(shareToken);
+            return jdbc.query("SELECT * FROM ws_wish WHERE list_id=? AND guest_hash=? ORDER BY sequence_id",
+                    this::itemRow, id(list.id()), hash).stream()
+                    .map(item -> new ReservedWish(item.id(), list.id(), item.description(), item.url(), item.price()))
+                    .toList();
+        });
+    }
+
+    private String telegramGuestHash(UUID account) {
+        var accounts = jdbc.queryForList("SELECT login FROM ws_account WHERE id=?", String.class, id(account));
+        if (accounts.isEmpty()) {
+            throw new DomainException(FORBIDDEN);
+        }
+        var hashes = jdbc.queryForList("SELECT guest_hash FROM ws_telegram_guest WHERE account_id=?", String.class, id(account));
+        if (!hashes.isEmpty()) {
+            return hashes.getFirst();
+        }
+        String hash = tokenHash(token());
+        jdbc.update("INSERT INTO ws_guest(token_hash,display_name,account_id) VALUES (?,?,?)", hash, accounts.getFirst(), id(account));
+        jdbc.update("INSERT INTO ws_telegram_guest(account_id,guest_hash) VALUES (?,?)", id(account), hash);
+        return hash;
+    }
+
+    private void reserveItem(Guest guest, String hash, ListRow list, UUID itemId) {
+        if (guest.account() != null && isOwner(guest.account(), list.id())) {
+            throw new DomainException(OWN_LIST);
+        }
+        Item item = item(list.id(), itemId);
+        if (hash.equals(item.guestHash())) {
+            return;
+        }
+        if (item.guestHash() != null) {
+            throw new DomainException(ALREADY_RESERVED);
+        }
+        if (reservationCount(hash, list.id()) >= 3) {
+            throw new DomainException(RESERVATION_LIMIT);
+        }
+        jdbc.update("UPDATE ws_wish SET guest_hash=? WHERE id=?", hash, id(itemId));
+        var recipients = jdbc.query("""
+                SELECT a.telegram_id FROM ws_owner o JOIN ws_account a ON a.id=o.account_id
+                WHERE o.list_id=?
+                """, (rs, number) -> rs.getLong("telegram_id"), id(list.id()));
+        String notification = "В вишлисте «" + list.title() + "» забронировали подарок:\n"
+                + TelegramOutbox.shorten(item.description(), 500)
+                + "\n\nСтатусы всех подарков: /wishlists";
+        for (long recipient : recipients) {
+            TelegramOutbox.enqueue(database, clock, recipient, notification);
+        }
     }
 
     @Override
     public void cancelReservation(String guestToken, String shareToken, UUID itemId) {
         tx(() -> {
             guest(guestToken);
-            ListRow list = sharedList(shareToken);
-            Item item = item(list.id(), itemId);
-            if (item.guestHash() == null) {
-                return null;
-            }
-            if (!tokenHash(guestToken).equals(item.guestHash())) {
-                throw new DomainException(FORBIDDEN);
-            }
-            jdbc.update("UPDATE ws_wish SET guest_hash=NULL WHERE id=?", id(itemId));
+            cancelItem(tokenHash(guestToken), sharedList(shareToken), itemId);
             return null;
         });
+    }
+
+    private void cancelItem(String hash, ListRow list, UUID itemId) {
+        Item item = item(list.id(), itemId);
+        if (item.guestHash() == null) {
+            return;
+        }
+        if (!hash.equals(item.guestHash())) {
+            throw new DomainException(FORBIDDEN);
+        }
+        jdbc.update("UPDATE ws_wish SET guest_hash=NULL WHERE id=?", id(itemId));
     }
 
     @Override

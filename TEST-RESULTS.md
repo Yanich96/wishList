@@ -1,5 +1,22 @@
 # HTTP service verification
 
+Telegram registration and shared-list booking (2026-12-16, `1.1.0-SNAPSHOT`):
+Java 21 `mvn package` passed **227 tests**, zero failures, errors or skipped cases.
+The JavaScript syntax check and `git diff --check` also passed. New scenarios
+cover bot registration with occupied/invalid logins, cancellation/expiry, retries,
+restart persistence, verified numeric identity and recycled usernames, website
+OTP login after bot registration, share links, received lists without friendship,
+free-gift visibility, three-reservation limit, two owners receiving notifications,
+own-list rejection, stale/forged/unsigned buttons, concurrent booking, cancellation,
+transaction rollback and persisted inline-keyboard/callback delivery. A signed
+webhook HTTP journey registers a recipient, signs into the website, and books a
+gift that then disappears from the public web API. Adapter tests verify Telegram
+button JSON, answerCallbackQuery and terminal handling of expired callbacks.
+V3-to-V4 migration is exercised using H2 with existing accounts, a reserved wish
+and a queued keyboard. The executable artifact is `target/wishlist-service.jar`.
+No real Telegram messages were sent, no server or webhook was changed, and V4
+has not been exercised on real PostgreSQL at the time of this local test run.
+
 Telegram wish editor (2026-12-13): Java 21 `mvn package` passed **210 tests**,
 zero failures, errors or skipped cases. Coverage includes the reply keyboard
 sendMessage payload, menu/list selection and paging, text/product creation with

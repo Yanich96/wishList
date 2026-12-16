@@ -5,6 +5,10 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.UUID;
+import java.util.function.Supplier;
+
+import ru.wishlist.contract.DomainException;
 
 /** Owner commands and a persistent wish editor in the verified private Telegram chat. */
 public final class TelegramWishlistBot {
@@ -14,23 +18,31 @@ public final class TelegramWishlistBot {
     private static final Pattern WISH = Pattern.compile("/wish_([1-9][0-9]{0,6})(?:_([1-9][0-9]{0,6}))?");
     private final Database database;
     private final Clock clock;
+    private final TelegramCommunity community;
 
     public TelegramWishlistBot(Database database, Clock clock) {
+        this(database, clock, "wishlist_tests_bot");
+    }
+
+    public TelegramWishlistBot(Database database, Clock clock, String botUsername) {
         this.database = database;
         this.clock = clock;
+        this.community = new TelegramCommunity(database, clock, botUsername);
     }
 
     public boolean onMessage(long updateId, long userId, long chatId, boolean privateChat, String text) {
+        return onMessage(updateId, userId, chatId, privateChat, null, text);
+    }
+
+    public boolean onMessage(long updateId, long userId, long chatId, boolean privateChat, String username, String text) {
         if (!privateChat || userId <= 0 || userId != chatId || text == null || text.length() > 4096) {
             return false;
         }
-        return database.wishlists(() -> {
-            if (database.jdbc.queryForObject("SELECT COUNT(*) FROM ws_telegram_update WHERE update_id=?",
-                    Integer.class, updateId) > 0) return true;
-            database.jdbc.update("INSERT INTO ws_telegram_update(update_id) VALUES (?)", updateId);
-            if (!withinRateLimit(chatId)) return true;
+        return update(updateId, chatId, null, () -> {
             var accounts = database.jdbc.query("SELECT id FROM ws_account WHERE telegram_id=?",
                     (rs, number) -> rs.getString("id"), userId);
+            String account = accounts.isEmpty() ? null : accounts.getFirst();
+            if (community.message(account, chatId, username, text.strip())) return true;
             if (!accounts.isEmpty() && new TelegramWishEditor(database, clock).handle(accounts.getFirst(), chatId, text.strip())) {
                 return true;
             }
@@ -40,6 +52,56 @@ public final class TelegramWishlistBot {
             TelegramOutbox.enqueue(database, clock, chatId, reply, TelegramWishEditor.HOME);
             return true;
         });
+    }
+
+    public boolean onCallback(long updateId, long userId, long chatId, boolean privateChat, String callbackId, String data) {
+        if (!privateChat || userId <= 0 || userId != chatId || callbackId == null || callbackId.isBlank()
+                || callbackId.length() > 256 || data == null || data.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 64) {
+            return false;
+        }
+        return update(updateId, chatId, callbackId, () -> {
+            var accounts = database.jdbc.queryForList("SELECT id FROM ws_account WHERE telegram_id=?", String.class, userId);
+            community.callback(accounts.isEmpty() ? null : accounts.getFirst(), chatId, data);
+            return true;
+        });
+    }
+
+    public String shareLink(UUID account, UUID list) {
+        return community.shareLink(account, list);
+    }
+
+    private boolean update(long updateId, long chatId, String callbackId, Supplier<Boolean> action) {
+        try {
+            return database.bot(() -> {
+                if (seen(updateId)) return true;
+                database.jdbc.update("INSERT INTO ws_telegram_update(update_id) VALUES (?)", updateId);
+                if (callbackId != null) TelegramOutbox.callback(database, clock, chatId, callbackId);
+                if (!withinRateLimit(chatId)) return true;
+                return action.get();
+            });
+        } catch (DomainException exception) {
+            // The failed transaction has rolled back before recording the user-facing error.
+            return database.bot(() -> {
+                if (seen(updateId)) return true;
+                database.jdbc.update("INSERT INTO ws_telegram_update(update_id) VALUES (?)", updateId);
+                if (callbackId != null) TelegramOutbox.callback(database, clock, chatId, callbackId);
+                String text = switch (exception.code()) {
+                    case RESERVATION_LIMIT -> "Можно забронировать до 3 подарков на один вишлист. Сначала отмените одну из своих броней.";
+                    case ALREADY_RESERVED -> "Этот подарок уже забронировал другой человек. Обновите список и выберите другой.";
+                    case OWN_LIST -> "Нельзя бронировать подарки из собственного вишлиста.";
+                    case EXPIRED -> "Срок доступа к этому списку закончился. Бронирование недоступно.";
+                    case FORBIDDEN, NOT_FOUND -> "Список или подарок недоступен. Откройте ссылку, которую отправил владелец.";
+                    default -> "Кнопка устарела или команда не распознана. Откройте список заново.";
+                };
+                TelegramOutbox.enqueue(database, clock, chatId, text, TelegramWishEditor.HOME);
+                return true;
+            });
+        }
+    }
+
+    private boolean seen(long updateId) {
+        return database.jdbc.queryForObject("SELECT COUNT(*) FROM ws_telegram_update WHERE update_id=?",
+                Integer.class, updateId) > 0;
     }
 
     private String reply(String account, String command) {

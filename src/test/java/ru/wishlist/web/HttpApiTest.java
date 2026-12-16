@@ -103,7 +103,8 @@ class HttpApiTest {
         Response site = client().get("/api/public/site");
         assertEquals(200, site.status());
         assertEquals("https://wishlist.example.org", site.data().path("baseUrl").asText());
-        assertEquals(1, site.data().size(), "Public link configuration must not expose credentials");
+        assertEquals("https://t.me/wishlist_tests_bot", site.data().path("telegramBotUrl").asText());
+        assertEquals(2, site.data().size(), "Public link configuration must expose only public addresses");
     }
 
     @Test
@@ -454,6 +455,45 @@ class HttpApiTest {
         assertEquals(1234.50, products.get(0).path("price").asDouble());
     }
 
+    @Test
+    void telegramRegistrationSharedLinkAndCallbackBookingWorkThroughSignedWebhookAndWebsiteLogin() throws Exception {
+        Client owner = registered();
+        String list = createList(owner, null);
+        var gift = owner.post("/api/lists/" + list + "/items", Map.of("kind", "TEXT", "description", "Книга для друга"));
+        String item = gift.data().path("id").asText();
+        Response share = owner.post("/api/lists/" + list + "/telegram-share", Map.of());
+        assertEquals(200, share.status(), share.text());
+        assertTrue(share.data().path("url").asText().startsWith("https://t.me/wishlist_tests_bot?start=wl_"));
+        assertEquals(401, client().post("/api/lists/" + list + "/telegram-share", Map.of()).status());
+        assertEquals(403, registered().post("/api/lists/" + list + "/telegram-share", Map.of()).status());
+        int identity = IDENTITIES.incrementAndGet();
+        long chat = 9000000000L + identity;
+        String login = "botuser" + identity;
+        String start = "/start " + URI.create(share.data().path("url").asText()).getRawQuery().substring(6);
+        for (String text : new String[]{start, login}) {
+            var message = Map.<String, Object>of("update_id", 2_000_000 + IDENTITIES.incrementAndGet(), "message", Map.of(
+                    "text", text, "from", Map.of("id", chat, "username", login), "chat", Map.of("id", chat, "type", "private")));
+            assertEquals(403, webhook(message, "wrong-secret").status());
+            assertEquals(200, webhook(message, WEBHOOK).status());
+        }
+        Client browser = client();
+        Response challenge = browser.post("/api/auth/challenges", Map.of("login", login, "telegramHint", "@" + login));
+        assertEquals(200, challenge.status(), challenge.text());
+        assertTrue(challenge.data().path("codeSent").asBoolean());
+        assertEquals(200, browser.post("/api/auth/challenges/" + challenge.data().path("id").asText() + "/verify",
+                Map.of("code", telegram.codes.get(chat))).status());
+        long callbackUpdate = 2_000_000 + IDENTITIES.incrementAndGet();
+        var callback = Map.<String, Object>of("update_id", callbackUpdate, "callback_query", Map.of(
+                "id", "callback" + callbackUpdate, "from", Map.of("id", chat, "username", login),
+                "message", Map.of("chat", Map.of("id", chat, "type", "private")), "data", "book:" + item));
+        assertEquals(403, webhook(callback, "wrong-secret").status());
+        assertTrue(webhook(callback, WEBHOOK).data().path("handled").asBoolean());
+        assertEquals(200, webhook(callback, WEBHOOK).status());
+        assertTrue(owner.get("/api/lists/" + list + "/reservations").data().get(0).path("reserved").asBoolean());
+        String token = URI.create(share.data().path("url").asText()).getRawQuery().substring("start=wl_".length());
+        assertEquals(0, client().get("/api/public/lists/" + token + "/items").data().path("textWishes").size());
+    }
+
     private Client registered() throws Exception {
         Client client = client();
         register(client);
@@ -565,6 +605,7 @@ class HttpApiTest {
     static final class RecordingMessages implements TelegramMessenger {
         final java.util.List<TextMessage> messages = new java.util.concurrent.CopyOnWriteArrayList<>();
         public void sendText(long chatId, String text) { messages.add(new TextMessage(chatId, text)); }
+        public void answerCallback(String callbackId, String text) { }
     }
 
     record TextMessage(long chat, String text) {}

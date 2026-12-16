@@ -129,7 +129,7 @@ def synchronize():
     telegram(token, "setWebhook", {
         "url": origin + "/api/telegram/webhook",
         "secret_token": secret,
-        "allowed_updates": ["message"],
+        "allowed_updates": ["message", "callback_query"],
         "drop_pending_updates": False,
     })
     info = telegram(token, "getWebhookInfo", {})

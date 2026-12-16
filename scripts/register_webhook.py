@@ -37,7 +37,7 @@ def main():
     body = json.dumps({
         "url": base + "/api/telegram/webhook",
         "secret_token": secret,
-        "allowed_updates": ["message"],
+        "allowed_updates": ["message", "callback_query"],
         "drop_pending_updates": False,
     }).encode("utf-8")
     request = urllib.request.Request(
